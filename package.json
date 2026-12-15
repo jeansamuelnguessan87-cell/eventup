@@ -1,0 +1,43 @@
+{
+  "name": "eventup",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "preview": "npm run build && vite preview",
+    "deploy": "npm run build && wrangler deploy",
+    "db:local": "wrangler d1 execute eventup-db --local --file=db/schema.sql && wrangler d1 execute eventup-db --local --file=db/seed.sql",
+    "db:remote": "wrangler d1 execute eventup-db --remote --file=db/schema.sql && wrangler d1 execute eventup-db --remote --file=db/seed.sql",
+    "seed:gen": "node scripts/gen-seed.mjs",
+    "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json",
+    "icons:gen": "node scripts/gen-icons.mjs",
+    "db:reset:local": "wrangler d1 execute eventup-db --local --file=db/reset.sql && npm run db:local"
+  },
+  "dependencies": {
+    "hono": "^5.0.3",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^8.5.4"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.2",
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "wrangler": "^4.173.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261208.1": true,
+    "workerd@1.20261201.1": true
+  }
+}

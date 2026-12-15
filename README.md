@@ -1,1 +1,80 @@
-# eventup
+# EventUp
+
+La plateforme des événements étudiants : découvrir, s'inscrire en un geste, retrouver son billet.
+Hackathon E1/E2 ESTIAM, 15 au 17 décembre 2026.
+
+## Stack
+
+| Partie | Outil |
+| --- | --- |
+| Front | React 19, React Router 8, Tailwind CSS 4, Vite 8 |
+| API | Hono sur un Cloudflare Worker (`worker/`) |
+| Base de données | Cloudflare D1 (SQLite), schéma dans `db/schema.sql` |
+| Hébergement | Cloudflare Workers, offre gratuite (le même Worker sert l'app et `/api/*`) |
+| Mobile | PWA installable (`public/manifest.webmanifest`, `public/sw.js`) |
+
+## Lancer en local
+
+```bash
+npm install
+npm run db:local      # crée les tables et les données de démo dans la base locale
+npm run dev           # http://localhost:5173
+```
+
+`npm run db:reset:local` vide la base locale et remet les données de démo.
+
+## Comptes de test
+
+Mot de passe commun : `eventup2026` (données de démo uniquement, voir `scripts/gen-seed.mjs`).
+
+| Rôle | E-mail |
+| --- | --- |
+| Étudiant | `etudiant@eventup.test` |
+| Organisateur | `orga@eventup.test` |
+| Administrateur | `admin@eventup.test` |
+
+La page de connexion propose aussi un bouton par rôle pour la démo.
+
+## Déployer sur Cloudflare (une seule fois)
+
+```bash
+npx wrangler login                    # ouvre le navigateur, compte Cloudflare
+npx wrangler d1 create eventup-db     # copier le database_id affiché dans wrangler.jsonc
+npm run db:remote                     # tables et données de démo sur la base en ligne
+npm run deploy                        # build et mise en ligne, affiche l'URL *.workers.dev
+```
+
+Ensuite, chaque `npm run deploy` publie la nouvelle version.
+
+## Fonctionnalités
+
+**MVP**
+- Liste des événements avec image, date, lieu, catégorie et places restantes
+- Fiche détaillée d'un événement
+- Inscription avec gestion des places (impossible de dépasser la capacité, même avec des clics simultanés)
+- Page « Mes billets »
+- Création, modification et annulation d'événements par l'organisateur, avec la liste des inscrits
+- Vue d'ensemble administrateur : tous les événements, toutes les inscriptions, retrait d'un événement
+
+**Bonus déjà en place**
+- Filtres par catégorie et recherche
+- Liste d'attente automatique quand c'est complet, avec promotion dès qu'une place se libère
+- Billet avec QR code
+- Partage d'un événement
+- PWA installable sur smartphone
+
+## Structure
+
+```
+worker/        API (index.ts : routes, auth.ts : mots de passe et sessions)
+src/pages/     écrans (Explore, EventDetail, Tickets, Auth, Organizer, EventForm, Attendees, Admin, Profile)
+src/components écrans partagés (cartes, barre d'onglets, boutons)
+db/            schéma SQL, données de démo, remise à zéro
+scripts/       génération des données de démo et des icônes PWA
+```
+
+## Limites connues
+
+- Les images des événements de démo sont des photos aléatoires (picsum.photos) : à remplacer par de vraies affiches.
+- Pas d'envoi d'image : l'organisateur colle une URL d'image (sinon un visuel coloré par catégorie s'affiche).
+- Pas de notifications ni de rappels.

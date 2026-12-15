@@ -1,0 +1,34 @@
+import { Route, Routes } from "react-router";
+import { RequireRole, TabBar } from "./components/ui";
+import Explore from "./pages/Explore";
+import EventDetail from "./pages/EventDetail";
+import Tickets from "./pages/Tickets";
+import { Login, Signup } from "./pages/Auth";
+import Profile from "./pages/Profile";
+import Organizer from "./pages/Organizer";
+import EventForm from "./pages/EventForm";
+import Attendees from "./pages/Attendees";
+import Admin from "./pages/Admin";
+import NotFound from "./pages/NotFound";
+
+export default function App() {
+  return (
+    <>
+      <Routes>
+        <Route path="/" element={<Explore />} />
+        <Route path="/events/:id" element={<EventDetail />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/signup" element={<Signup />} />
+        <Route path="/tickets" element={<RequireRole><Tickets /></RequireRole>} />
+        <Route path="/profile" element={<RequireRole><Profile /></RequireRole>} />
+        <Route path="/organizer" element={<RequireRole roles={["organizer", "admin"]}><Organizer /></RequireRole>} />
+        <Route path="/organizer/new" element={<RequireRole roles={["organizer", "admin"]}><EventForm /></RequireRole>} />
+        <Route path="/organizer/events/:id/edit" element={<RequireRole roles={["organizer", "admin"]}><EventForm /></RequireRole>} />
+        <Route path="/organizer/events/:id" element={<RequireRole roles={["organizer", "admin"]}><Attendees /></RequireRole>} />
+        <Route path="/admin" element={<RequireRole roles={["admin"]}><Admin /></RequireRole>} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+      <TabBar />
+    </>
+  );
+}
