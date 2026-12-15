@@ -1,6 +1,7 @@
 -- Wipes all data. Used by `npm run db:reset:local` only (never run it on the remote database before the demo).
 DELETE FROM registrations;
 DELETE FROM sessions;
+DELETE FROM auth_attempts;
 DELETE FROM events;
 DELETE FROM users;
 DELETE FROM sqlite_sequence;

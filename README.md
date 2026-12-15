@@ -25,15 +25,16 @@ npm run dev           # http://localhost:5173
 
 ## Comptes de test
 
-Mot de passe commun : `eventup2026` (données de démo uniquement, voir `scripts/gen-seed.mjs`).
-
 | Rôle | E-mail |
 | --- | --- |
 | Étudiant | `etudiant@eventup.test` |
 | Organisateur | `orga@eventup.test` |
 | Administrateur | `admin@eventup.test` |
 
-La page de connexion propose aussi un bouton par rôle pour la démo.
+- **En local** : mot de passe commun `eventup2026`, et un bouton par rôle sur la page de connexion.
+- **En ligne** : chaque compte a son propre mot de passe aléatoire, généré par `npm run db:prod-passwords`.
+  Les mots de passe sont écrits dans `comptes-demo.local.md`, qui n'est jamais commité : à transmettre au jury en privé.
+  Relancer la commande change tous les mots de passe et déconnecte tout le monde.
 
 ## Déployer sur Cloudflare (une seule fois)
 
@@ -41,10 +42,22 @@ La page de connexion propose aussi un bouton par rôle pour la démo.
 npx wrangler login                    # ouvre le navigateur, compte Cloudflare
 npx wrangler d1 create eventup-db     # copier le database_id affiché dans wrangler.jsonc
 npm run db:remote                     # tables et données de démo sur la base en ligne
+npm run db:prod-passwords             # mots de passe aléatoires pour les comptes en ligne
 npm run deploy                        # build et mise en ligne, affiche l'URL *.workers.dev
 ```
 
-Ensuite, chaque `npm run deploy` publie la nouvelle version.
+Ensuite, chaque `npm run deploy` publie la nouvelle version. Si `db/schema.sql` change, relancer
+`npx wrangler d1 execute eventup-db --remote --file=db/schema.sql` avant le déploiement (sans danger : il ne crée que ce qui manque).
+
+## Sécurité
+
+- Mots de passe hachés (PBKDF2-SHA256, 100 000 itérations, sel aléatoire), jamais stockés en clair.
+- Session dans un cookie `HttpOnly`, `Secure`, `SameSite=Lax` ; la base ne garde que l'empreinte SHA-256 du jeton.
+- Droits vérifiés côté API pour chaque route (étudiant, organisateur propriétaire, admin), pas seulement à l'écran.
+- Requêtes SQL toujours paramétrées (pas d'injection SQL possible) ; React échappe tout le texte affiché.
+- Anti-force brute : 8 échecs de connexion par compte ou 30 par adresse IP en 15 minutes bloquent la connexion ; 10 créations de compte par IP en 15 minutes au maximum.
+- Requêtes venant d'un autre site refusées (protection CSRF), corps de requête limité à 32 Ko.
+- En-têtes de sécurité : Content-Security-Policy, HSTS, X-Frame-Options, etc. (`public/_headers` pour les pages, `secureHeaders` pour l'API).
 
 ## Fonctionnalités
 

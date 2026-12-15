@@ -1,5 +1,7 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { secureHeaders } from "hono/secure-headers";
+import { bodyLimit } from "hono/body-limit";
 import { hashPassword, verifyPassword, newToken, sha256, newTicketCode } from "./auth";
 
 type Role = "student" | "organizer" | "admin";
@@ -13,12 +15,34 @@ const CATEGORIES = ["party", "talk", "sport", "workshop", "outing", "tournament"
 // Events stay listed for a few hours after they start.
 const LISTING_GRACE_MS = 6 * 60 * 60 * 1000;
 
+// Brute-force protection: failed logins per e-mail and per IP, signups per IP.
+const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+const MAX_FAILED_PER_EMAIL = 8;
+const MAX_FAILED_PER_IP = 30;
+const MAX_SIGNUPS_PER_IP = 10;
+
 const app = new Hono<AppEnv>().basePath("/api");
+
+app.use("*", secureHeaders());
+app.use("*", bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ error: "Requête trop volumineuse" }, 413) }));
+
+// Rejects state-changing requests sent from another site (CSRF), on top of the SameSite cookie.
+app.use("*", async (c, next) => {
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+    const origin = c.req.header("Origin");
+    const site = c.req.header("Sec-Fetch-Site");
+    const host = new URL(c.req.url).host;
+    if ((origin && new URL(origin).host !== host) || (site && site !== "same-origin" && site !== "none")) {
+      return c.json({ error: "Requête refusée" }, 403);
+    }
+  }
+  await next();
+});
 
 // ---------- helpers ----------
 
 class HttpError extends Error {
-  constructor(public status: 400 | 401 | 403 | 404 | 409, message: string) {
+  constructor(public status: 400 | 401 | 403 | 404 | 409 | 429, message: string) {
     super(message);
   }
 }
@@ -132,15 +156,44 @@ app.use("*", loadUser);
 
 async function startSession(c: Ctx, userId: number) {
   const token = newToken();
-  const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000);
-  await c.env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
-    .bind(await sha256(token), userId, expires.toISOString()).run();
+  const now = new Date();
+  const expires = new Date(now.getTime() + SESSION_DAYS * 86_400_000);
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now.toISOString()),
+    c.env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+      .bind(await sha256(token), userId, expires.toISOString()),
+  ]);
   setCookie(c, SESSION_COOKIE, token, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", expires });
 }
 
 // ---------- auth ----------
 
+const clientIp = (c: Ctx) => c.req.header("CF-Connecting-IP") ?? "local";
+
+async function countAttempts(c: Ctx, key: string) {
+  const since = new Date(Date.now() - ATTEMPT_WINDOW_MS).toISOString();
+  const row = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE key = ? AND created_at > ?")
+    .bind(key, since).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+async function recordAttempts(c: Ctx, ...keys: string[]) {
+  const now = new Date();
+  const since = new Date(now.getTime() - ATTEMPT_WINDOW_MS).toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM auth_attempts WHERE created_at < ?").bind(since),
+    ...keys.map((k) => c.env.DB.prepare("INSERT INTO auth_attempts (key, created_at) VALUES (?, ?)").bind(k, now.toISOString())),
+  ]);
+}
+
+// Hash checked when the e-mail is unknown, so response time does not reveal which accounts exist.
+let dummyHash: Promise<string> | null = null;
+
 app.post("/auth/signup", async (c) => {
+  const ipKey = `signup-ip:${clientIp(c)}`;
+  if ((await countAttempts(c, ipKey)) >= MAX_SIGNUPS_PER_IP) {
+    throw new HttpError(429, "Trop de comptes créés depuis cette connexion, réessayez dans 15 minutes");
+  }
   const data = await body(c);
   const name = str(data.name, "nom", 2, 80);
   const email = str(data.email, "e-mail", 5, 120).toLowerCase();
@@ -154,6 +207,7 @@ app.post("/auth/signup", async (c) => {
   const res = await c.env.DB.prepare("INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)")
     .bind(name, email, await hashPassword(password), role).run();
   const id = Number(res.meta.last_row_id);
+  await recordAttempts(c, ipKey);
   await startSession(c, id);
   return c.json({ user: { id, name, email, role } }, 201);
 });
@@ -162,11 +216,20 @@ app.post("/auth/login", async (c) => {
   const data = await body(c);
   const email = String(data.email ?? "").trim().toLowerCase();
   const password = String(data.password ?? "");
+  const emailKey = `login-email:${email}`;
+  const ipKey = `login-ip:${clientIp(c)}`;
+  if ((await countAttempts(c, emailKey)) >= MAX_FAILED_PER_EMAIL || (await countAttempts(c, ipKey)) >= MAX_FAILED_PER_IP) {
+    throw new HttpError(429, "Trop de tentatives, réessayez dans 15 minutes");
+  }
   const row = await c.env.DB.prepare("SELECT id, name, email, role, password_hash FROM users WHERE email = ?")
     .bind(email).first<User & { password_hash: string }>();
-  if (!row || !(await verifyPassword(password, row.password_hash))) {
+  dummyHash ??= hashPassword("timing-equalizer");
+  const valid = await verifyPassword(password, row?.password_hash ?? (await dummyHash));
+  if (!row || !valid) {
+    await recordAttempts(c, emailKey, ipKey);
     throw new HttpError(401, "E-mail ou mot de passe incorrect");
   }
+  await c.env.DB.prepare("DELETE FROM auth_attempts WHERE key = ?").bind(emailKey).run();
   await startSession(c, row.id);
   const { password_hash: _, ...user } = row;
   return c.json({ user });

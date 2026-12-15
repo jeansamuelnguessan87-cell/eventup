@@ -2,22 +2,14 @@
 // Passwords are hashed with the same PBKDF2 format as worker/auth.ts.
 // Usage: node scripts/gen-seed.mjs
 import { writeFileSync } from "node:fs";
-import { webcrypto as crypto } from "node:crypto";
+import { hashPassword, randomBytes, toHex } from "./hash.mjs";
 
-const TEST_PASSWORD = "eventup2026"; // test-only, documented in README.md
-const ITERATIONS = 100_000;
-
-const toHex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-
-async function hashPassword(password) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: ITERATIONS }, key, 256);
-  return `pbkdf2$${ITERATIONS}$${toHex(salt)}$${toHex(new Uint8Array(bits))}`;
-}
+// Local development password only. Production accounts get their own passwords:
+// see scripts/set-prod-passwords.mjs.
+const TEST_PASSWORD = "eventup2026";
 
 const q = (v) => (v === null ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replaceAll("'", "''")}'`);
-const code = () => toHex(crypto.getRandomValues(new Uint8Array(5))).toUpperCase();
+const code = () => toHex(randomBytes(5)).toUpperCase();
 
 const users = [
   { id: 1, name: "Admin EventUp", email: "admin@eventup.test", role: "admin" },

@@ -17,6 +17,14 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
+-- Failed logins and signups, used to slow down brute-force attempts (rows older than 15 min are purged).
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  key        TEXT NOT NULL, -- e.g. 'login-email:x@y.z', 'login-ip:1.2.3.4', 'signup-ip:1.2.3.4'
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_key ON auth_attempts(key, created_at);
+
 CREATE TABLE IF NOT EXISTS events (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   title        TEXT    NOT NULL,

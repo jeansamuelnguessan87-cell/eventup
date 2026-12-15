@@ -4,13 +4,18 @@ import { useAuth } from "../auth";
 import { Button, ErrorNote, Field, Logo, Page, inputClass } from "../components/ui";
 import { api, type Role, type User } from "../lib";
 
-// Demo accounts from db/seed.sql, shown so the jury can switch profiles in one tap.
-const DEMO_PASSWORD = "eventup2026";
-const DEMO_ACCOUNTS: { label: string; email: string }[] = [
-  { label: "Étudiant", email: "etudiant@eventup.test" },
-  { label: "Organisateur", email: "orga@eventup.test" },
-  { label: "Admin", email: "admin@eventup.test" },
-];
+// One-tap demo logins, local development only: the production build drops this block,
+// so no password ships in the public JavaScript.
+const DEMO = import.meta.env.DEV
+  ? {
+      password: "eventup2026",
+      accounts: [
+        { label: "Étudiant", email: "etudiant@eventup.test" },
+        { label: "Organisateur", email: "orga@eventup.test" },
+        { label: "Admin", email: "admin@eventup.test" },
+      ],
+    }
+  : null;
 
 function useAfterLogin() {
   const [params] = useSearchParams();
@@ -84,16 +89,18 @@ export function Login() {
         </Link>
       </p>
 
-      <div className="mt-10 rounded-3xl border border-line p-4">
-        <p className="text-xs font-bold uppercase tracking-wider text-muted">Comptes de démo</p>
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          {DEMO_ACCOUNTS.map((a) => (
-            <Button key={a.email} variant="ghost" className="px-2" loading={busy === a.email} onClick={() => login(a.email, DEMO_PASSWORD, a.email)}>
-              {a.label}
-            </Button>
-          ))}
+      {DEMO && (
+        <div className="mt-10 rounded-3xl border border-line p-4">
+          <p className="text-xs font-bold uppercase tracking-wider text-muted">Comptes de démo (local)</p>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {DEMO.accounts.map((a) => (
+              <Button key={a.email} variant="ghost" className="px-2" loading={busy === a.email} onClick={() => login(a.email, DEMO.password, a.email)}>
+                {a.label}
+              </Button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </AuthShell>
   );
 }
