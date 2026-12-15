@@ -24,7 +24,8 @@ function useAfterLogin() {
   const next = params.get("next");
   return (user: User) => {
     setUser(user);
-    const fallback = user.role === "admin" ? "/admin" : user.role === "organizer" ? "/organizer" : "/";
+    const fallback =
+      user.role === "admin" ? "/admin" : user.role === "organizer" ? "/organizer" : user.organizer_request === "pending" ? "/profile" : "/";
     navigate(next && next.startsWith("/") && !next.startsWith("//") ? next : fallback, { replace: true });
   };
 }
@@ -142,6 +143,11 @@ export function Signup() {
             </button>
           ))}
         </div>
+        {form.role === "organizer" && (
+          <p className="rounded-2xl bg-accent-soft px-4 py-3 text-sm text-white/90">
+            Votre compte sera créé tout de suite. La création d'événements sera activée dès qu'un administrateur aura validé votre demande.
+          </p>
+        )}
         <Field label={form.role === "organizer" ? "Nom (ou nom de l'asso)" : "Prénom et nom"}>
           <input className={inputClass} required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoComplete="name" />
         </Field>

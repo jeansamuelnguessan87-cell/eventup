@@ -1,5 +1,6 @@
 export type Role = "student" | "organizer" | "admin";
-export type User = { id: number; name: string; email: string; role: Role };
+export type OrganizerRequest = "pending" | "approved" | "rejected" | null;
+export type User = { id: number; name: string; email: string; role: Role; organizer_request?: OrganizerRequest };
 export type Category = "party" | "talk" | "sport" | "workshop" | "outing" | "tournament";
 
 export type EventItem = {

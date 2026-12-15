@@ -54,6 +54,8 @@ Ensuite, chaque `npm run deploy` publie la nouvelle version. Si `db/schema.sql` 
 - Mots de passe hachés (PBKDF2-SHA256, 100 000 itérations, sel aléatoire), jamais stockés en clair.
 - Session dans un cookie `HttpOnly`, `Secure`, `SameSite=Lax` ; la base ne garde que l'empreinte SHA-256 du jeton.
 - Droits vérifiés côté API pour chaque route (étudiant, organisateur propriétaire, admin), pas seulement à l'écran.
+- Personne ne peut se donner un rôle : l'inscription crée toujours un étudiant, seul un admin peut nommer un organisateur,
+  et aucun rôle admin ne peut être attribué ou retiré depuis l'app.
 - Requêtes SQL toujours paramétrées (pas d'injection SQL possible) ; React échappe tout le texte affiché.
 - Anti-force brute : 8 échecs de connexion par compte ou 30 par adresse IP en 15 minutes bloquent la connexion ; 10 créations de compte par IP en 15 minutes au maximum.
 - Requêtes venant d'un autre site refusées (protection CSRF), corps de requête limité à 32 Ko.
@@ -68,6 +70,8 @@ Ensuite, chaque `npm run deploy` publie la nouvelle version. Si `db/schema.sql` 
 - Page « Mes billets »
 - Création, modification et annulation d'événements par l'organisateur, avec la liste des inscrits
 - Vue d'ensemble administrateur : tous les événements, toutes les inscriptions, retrait d'un événement
+- Validation des organisateurs : tout le monde s'inscrit comme étudiant ; une demande « J'organise » (à l'inscription ou depuis le profil)
+  arrive dans l'onglet Utilisateurs de l'admin, qui valide, refuse, ou retire le statut plus tard
 
 **Bonus déjà en place**
 - Filtres par catégorie et recherche

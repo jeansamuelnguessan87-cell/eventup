@@ -2,6 +2,7 @@
 DELETE FROM registrations;
 DELETE FROM sessions;
 DELETE FROM auth_attempts;
+DELETE FROM organizer_requests;
 DELETE FROM events;
 DELETE FROM users;
 DELETE FROM sqlite_sequence;

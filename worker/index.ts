@@ -200,16 +200,20 @@ app.post("/auth/signup", async (c) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "E-mail invalide");
   const password = typeof data.password === "string" ? data.password : "";
   if (password.length < 8) throw new HttpError(400, "Mot de passe : 8 caractères minimum");
-  const role: Role = data.role === "organizer" ? "organizer" : "student";
+  // Everyone starts as a student: organizer status needs an admin's approval.
+  const wantsOrganizer = data.role === "organizer";
 
   const exists = await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first();
   if (exists) throw new HttpError(409, "Un compte existe déjà avec cet e-mail");
-  const res = await c.env.DB.prepare("INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)")
-    .bind(name, email, await hashPassword(password), role).run();
+  const res = await c.env.DB.prepare("INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, 'student')")
+    .bind(name, email, await hashPassword(password)).run();
   const id = Number(res.meta.last_row_id);
+  if (wantsOrganizer) {
+    await c.env.DB.prepare("INSERT INTO organizer_requests (user_id) VALUES (?)").bind(id).run();
+  }
   await recordAttempts(c, ipKey);
   await startSession(c, id);
-  return c.json({ user: { id, name, email, role } }, 201);
+  return c.json({ user: { id, name, email, role: "student", organizer_request: wantsOrganizer ? "pending" : null } }, 201);
 });
 
 app.post("/auth/login", async (c) => {
@@ -242,7 +246,25 @@ app.post("/auth/logout", async (c) => {
   return c.json({ ok: true });
 });
 
-app.get("/auth/me", (c) => c.json({ user: me(c) }));
+async function organizerRequestStatus(c: Ctx, userId: number) {
+  const row = await c.env.DB.prepare("SELECT status FROM organizer_requests WHERE user_id = ?").bind(userId).first<{ status: string }>();
+  return row?.status ?? null;
+}
+
+app.get("/auth/me", async (c) => {
+  const user = me(c);
+  return c.json({ user: user && { ...user, organizer_request: await organizerRequestStatus(c, user.id) } });
+});
+
+// A student asks to become organizer (again after a refusal).
+app.post("/me/organizer-request", async (c) => {
+  const user = requireUser(c, "student");
+  await c.env.DB.prepare(
+    `INSERT INTO organizer_requests (user_id, status, created_at) VALUES (?1, 'pending', ?2)
+     ON CONFLICT (user_id) DO UPDATE SET status = 'pending', created_at = ?2, decided_at = NULL WHERE status != 'pending'`,
+  ).bind(user.id, new Date().toISOString()).run();
+  return c.json({ organizer_request: "pending" }, 201);
+});
 
 // ---------- events (public) ----------
 
@@ -421,10 +443,52 @@ app.get("/admin/stats", async (c) => {
   requireUser(c, "admin");
   const row = await c.env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM users) AS users,
+            (SELECT COUNT(*) FROM organizer_requests WHERE status = 'pending') AS pending_organizers,
             (SELECT COUNT(*) FROM events WHERE status = 'published') AS published_events,
             (SELECT COUNT(*) FROM registrations WHERE status = 'confirmed') AS confirmed_registrations`,
   ).first();
   return c.json({ stats: row });
+});
+
+app.get("/admin/users", async (c) => {
+  requireUser(c, "admin");
+  const { results } = await c.env.DB.prepare(
+    `SELECT u.id, u.name, u.email, u.role, u.created_at, r.status AS organizer_request, r.created_at AS requested_at,
+            (SELECT COUNT(*) FROM events e WHERE e.organizer_id = u.id AND e.status != 'removed') AS events_count
+     FROM users u LEFT JOIN organizer_requests r ON r.user_id = u.id
+     ORDER BY (r.status = 'pending') DESC, u.created_at DESC`,
+  ).all();
+  return c.json({ users: results });
+});
+
+// Promote a student to organizer or back. Admin accounts cannot be changed here.
+app.put("/admin/users/:id/role", async (c) => {
+  const admin = requireUser(c, "admin");
+  const id = idParam(c);
+  const role = (await body(c)).role;
+  if (role !== "student" && role !== "organizer") throw new HttpError(400, "Rôle invalide");
+  const target = await c.env.DB.prepare("SELECT role FROM users WHERE id = ?").bind(id).first<{ role: Role }>();
+  if (!target) throw new HttpError(404, "Utilisateur introuvable");
+  if (target.role === "admin" || id === admin.id) throw new HttpError(403, "Impossible de modifier un administrateur");
+  const now = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET role = ? WHERE id = ?").bind(role, id),
+    role === "organizer"
+      ? c.env.DB.prepare(
+          `INSERT INTO organizer_requests (user_id, status, decided_at) VALUES (?1, 'approved', ?2)
+           ON CONFLICT (user_id) DO UPDATE SET status = 'approved', decided_at = ?2`,
+        ).bind(id, now)
+      : c.env.DB.prepare("DELETE FROM organizer_requests WHERE user_id = ?").bind(id),
+  ]);
+  return c.json({ ok: true });
+});
+
+app.post("/admin/users/:id/reject-organizer", async (c) => {
+  requireUser(c, "admin");
+  const id = idParam(c);
+  await c.env.DB.prepare("UPDATE organizer_requests SET status = 'rejected', decided_at = ? WHERE user_id = ? AND status = 'pending'")
+    .bind(new Date().toISOString(), id).run();
+  return c.json({ ok: true });
 });
 
 app.delete("/admin/events/:id", async (c) => {
