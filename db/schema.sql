@@ -1,0 +1,46 @@
+-- EventUp schema (Cloudflare D1 / SQLite). Safe to run several times.
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  name          TEXT    NOT NULL,
+  email         TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT    NOT NULL,
+  role          TEXT    NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'organizer', 'admin')),
+  created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT    PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS events (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  title        TEXT    NOT NULL,
+  description  TEXT    NOT NULL DEFAULT '',
+  starts_at    TEXT    NOT NULL, -- ISO 8601, UTC
+  location     TEXT    NOT NULL,
+  category     TEXT    NOT NULL CHECK (category IN ('party', 'talk', 'sport', 'workshop', 'outing', 'tournament')),
+  image_url    TEXT    NOT NULL DEFAULT '',
+  capacity     INTEGER NOT NULL CHECK (capacity > 0),
+  organizer_id INTEGER NOT NULL REFERENCES users(id),
+  status       TEXT    NOT NULL DEFAULT 'published' CHECK (status IN ('published', 'cancelled', 'removed')),
+  created_at   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_events_starts ON events(status, starts_at);
+CREATE INDEX IF NOT EXISTS idx_events_organizer ON events(organizer_id);
+
+-- Remaining places = capacity - count(status = 'confirmed')
+CREATE TABLE IF NOT EXISTS registrations (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_id    INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  status      TEXT    NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'waitlist', 'cancelled')),
+  ticket_code TEXT    NOT NULL UNIQUE,
+  created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE (user_id, event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_registrations_event ON registrations(event_id, status);

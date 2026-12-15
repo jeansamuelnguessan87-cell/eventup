@@ -1,0 +1,376 @@
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { hashPassword, verifyPassword, newToken, sha256, newTicketCode } from "./auth";
+
+type Role = "student" | "organizer" | "admin";
+type User = { id: number; name: string; email: string; role: Role };
+type AppEnv = { Bindings: { DB: D1Database }; Variables: { user: User | null } };
+type Ctx = Context<AppEnv>;
+
+const SESSION_COOKIE = "eu_session";
+const SESSION_DAYS = 30;
+const CATEGORIES = ["party", "talk", "sport", "workshop", "outing", "tournament"] as const;
+// Events stay listed for a few hours after they start.
+const LISTING_GRACE_MS = 6 * 60 * 60 * 1000;
+
+const app = new Hono<AppEnv>().basePath("/api");
+
+// ---------- helpers ----------
+
+class HttpError extends Error {
+  constructor(public status: 400 | 401 | 403 | 404 | 409, message: string) {
+    super(message);
+  }
+}
+
+app.onError((err, c) => {
+  if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
+  console.error(err);
+  return c.json({ error: "Erreur serveur" }, 500);
+});
+
+async function body(c: Ctx): Promise<Record<string, unknown>> {
+  try {
+    const data: unknown = await c.req.json();
+    return data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  } catch {
+    throw new HttpError(400, "Requête invalide");
+  }
+}
+
+function str(v: unknown, field: string, min: number, max: number) {
+  const s = typeof v === "string" ? v.trim() : "";
+  if (s.length < min || s.length > max) throw new HttpError(400, `Champ « ${field} » invalide`);
+  return s;
+}
+
+function idParam(c: Ctx) {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) throw new HttpError(404, "Introuvable");
+  return id;
+}
+
+const me = (c: Ctx) => c.get("user");
+
+function requireUser(c: Ctx, ...roles: Role[]) {
+  const user = me(c);
+  if (!user) throw new HttpError(401, "Connexion requise");
+  if (roles.length && !roles.includes(user.role)) throw new HttpError(403, "Accès refusé");
+  return user;
+}
+
+const EVENT_SELECT = `
+  SELECT e.id, e.title, e.description, e.starts_at, e.location, e.category, e.image_url,
+         e.capacity, e.organizer_id, e.status, e.created_at, u.name AS organizer_name,
+         (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'confirmed') AS registered_count,
+         (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'waitlist')  AS waitlist_count
+  FROM events e JOIN users u ON u.id = e.organizer_id`;
+
+type EventRow = {
+  id: number; title: string; capacity: number; organizer_id: number; status: string;
+  registered_count: number; waitlist_count: number; [k: string]: unknown;
+};
+
+async function getEvent(c: Ctx, id: number) {
+  const ev = await c.env.DB.prepare(`${EVENT_SELECT} WHERE e.id = ?`).bind(id).first<EventRow>();
+  if (!ev) throw new HttpError(404, "Événement introuvable");
+  return ev;
+}
+
+function canManage(user: User | null, ev: EventRow) {
+  return !!user && (user.role === "admin" || (user.role === "organizer" && ev.organizer_id === user.id));
+}
+
+function parseEventInput(data: Record<string, unknown>) {
+  const startsAt = new Date(String(data.starts_at ?? ""));
+  if (Number.isNaN(startsAt.getTime())) throw new HttpError(400, "Date invalide");
+  const category = String(data.category ?? "");
+  if (!(CATEGORIES as readonly string[]).includes(category)) throw new HttpError(400, "Catégorie invalide");
+  const capacity = Number(data.capacity);
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > 100_000) throw new HttpError(400, "Nombre de places invalide");
+  const imageUrl = typeof data.image_url === "string" ? data.image_url.trim() : "";
+  if (imageUrl && !/^https:\/\/\S+$/.test(imageUrl)) throw new HttpError(400, "L'image doit être une URL https://");
+  return {
+    title: str(data.title, "titre", 3, 120),
+    description: typeof data.description === "string" ? data.description.trim().slice(0, 5000) : "",
+    starts_at: startsAt.toISOString(),
+    location: str(data.location, "lieu", 2, 200),
+    category,
+    image_url: imageUrl,
+    capacity,
+  };
+}
+
+// Moves waitlisted people into freed places, oldest first.
+async function promoteWaitlist(c: Ctx, eventId: number) {
+  for (let i = 0; i < 100; i++) {
+    const res = await c.env.DB.prepare(
+      `UPDATE registrations SET status = 'confirmed'
+       WHERE id = (SELECT id FROM registrations WHERE event_id = ?1 AND status = 'waitlist' ORDER BY created_at, id LIMIT 1)
+         AND (SELECT COUNT(*) FROM registrations WHERE event_id = ?1 AND status = 'confirmed')
+             < (SELECT capacity FROM events WHERE id = ?1)`,
+    ).bind(eventId).run();
+    if (!res.meta.changes) return;
+  }
+}
+
+// ---------- session ----------
+
+const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const token = getCookie(c, SESSION_COOKIE);
+  let user: User | null = null;
+  if (token) {
+    user = await c.env.DB.prepare(
+      `SELECT u.id, u.name, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ?`,
+    ).bind(await sha256(token), new Date().toISOString()).first<User>();
+  }
+  c.set("user", user);
+  await next();
+};
+app.use("*", loadUser);
+
+async function startSession(c: Ctx, userId: number) {
+  const token = newToken();
+  const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000);
+  await c.env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+    .bind(await sha256(token), userId, expires.toISOString()).run();
+  setCookie(c, SESSION_COOKIE, token, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", expires });
+}
+
+// ---------- auth ----------
+
+app.post("/auth/signup", async (c) => {
+  const data = await body(c);
+  const name = str(data.name, "nom", 2, 80);
+  const email = str(data.email, "e-mail", 5, 120).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "E-mail invalide");
+  const password = typeof data.password === "string" ? data.password : "";
+  if (password.length < 8) throw new HttpError(400, "Mot de passe : 8 caractères minimum");
+  const role: Role = data.role === "organizer" ? "organizer" : "student";
+
+  const exists = await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first();
+  if (exists) throw new HttpError(409, "Un compte existe déjà avec cet e-mail");
+  const res = await c.env.DB.prepare("INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)")
+    .bind(name, email, await hashPassword(password), role).run();
+  const id = Number(res.meta.last_row_id);
+  await startSession(c, id);
+  return c.json({ user: { id, name, email, role } }, 201);
+});
+
+app.post("/auth/login", async (c) => {
+  const data = await body(c);
+  const email = String(data.email ?? "").trim().toLowerCase();
+  const password = String(data.password ?? "");
+  const row = await c.env.DB.prepare("SELECT id, name, email, role, password_hash FROM users WHERE email = ?")
+    .bind(email).first<User & { password_hash: string }>();
+  if (!row || !(await verifyPassword(password, row.password_hash))) {
+    throw new HttpError(401, "E-mail ou mot de passe incorrect");
+  }
+  await startSession(c, row.id);
+  const { password_hash: _, ...user } = row;
+  return c.json({ user });
+});
+
+app.post("/auth/logout", async (c) => {
+  const token = getCookie(c, SESSION_COOKIE);
+  if (token) await c.env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(token)).run();
+  deleteCookie(c, SESSION_COOKIE, { path: "/", secure: true });
+  return c.json({ ok: true });
+});
+
+app.get("/auth/me", (c) => c.json({ user: me(c) }));
+
+// ---------- events (public) ----------
+
+app.get("/events", async (c) => {
+  const where = ["e.status = 'published'", "e.starts_at >= ?"];
+  const params: unknown[] = [new Date(Date.now() - LISTING_GRACE_MS).toISOString()];
+  const category = c.req.query("category");
+  if (category && (CATEGORIES as readonly string[]).includes(category)) {
+    where.push("e.category = ?");
+    params.push(category);
+  }
+  const search = c.req.query("q")?.trim();
+  if (search) {
+    where.push("(e.title LIKE ? OR e.location LIKE ? OR e.description LIKE ?)");
+    const like = `%${search}%`;
+    params.push(like, like, like);
+  }
+  const { results } = await c.env.DB.prepare(`${EVENT_SELECT} WHERE ${where.join(" AND ")} ORDER BY e.starts_at`)
+    .bind(...params).all();
+  return c.json({ events: results });
+});
+
+app.get("/events/:id", async (c) => {
+  const ev = await getEvent(c, idParam(c));
+  const user = me(c);
+  if (ev.status !== "published" && !canManage(user, ev)) {
+    // Cancelled events stay visible to people who had a place.
+    const reg = user && ev.status === "cancelled"
+      ? await c.env.DB.prepare("SELECT 1 FROM registrations WHERE user_id = ? AND event_id = ?").bind(user.id, ev.id).first()
+      : null;
+    if (!reg) throw new HttpError(404, "Événement introuvable");
+  }
+  const mine = user
+    ? await c.env.DB.prepare("SELECT status, ticket_code FROM registrations WHERE user_id = ? AND event_id = ?")
+        .bind(user.id, ev.id).first<{ status: string; ticket_code: string }>()
+    : null;
+  return c.json({
+    event: ev,
+    my_registration: mine && mine.status !== "cancelled" ? mine : null,
+    can_manage: canManage(user, ev),
+  });
+});
+
+// ---------- registrations ----------
+
+app.post("/events/:id/register", async (c) => {
+  const user = requireUser(c);
+  const ev = await getEvent(c, idParam(c));
+  if (ev.status !== "published") throw new HttpError(409, "Cet événement n'est plus ouvert aux inscriptions");
+
+  const existing = await c.env.DB.prepare("SELECT status FROM registrations WHERE user_id = ? AND event_id = ?")
+    .bind(user.id, ev.id).first<{ status: string }>();
+  if (existing && existing.status !== "cancelled") return c.json({ status: existing.status });
+
+  // Single conditional statement: D1 runs it atomically, so places can never be oversold.
+  const hasRoom = `(SELECT COUNT(*) FROM registrations WHERE event_id = ?1 AND status = 'confirmed') < (SELECT capacity FROM events WHERE id = ?1)`;
+  const now = new Date().toISOString();
+  const db = c.env.DB;
+  let changes: number;
+  if (existing) {
+    changes = (await db.prepare(`UPDATE registrations SET status = 'confirmed', created_at = ?3 WHERE event_id = ?1 AND user_id = ?2 AND ${hasRoom}`)
+      .bind(ev.id, user.id, now).run()).meta.changes;
+  } else {
+    changes = (await db.prepare(`INSERT INTO registrations (event_id, user_id, status, ticket_code, created_at) SELECT ?1, ?2, 'confirmed', ?3, ?4 WHERE ${hasRoom}`)
+      .bind(ev.id, user.id, newTicketCode(), now).run()).meta.changes;
+  }
+  if (changes) return c.json({ status: "confirmed" }, 201);
+
+  // Full: join the waitlist.
+  if (existing) {
+    await db.prepare("UPDATE registrations SET status = 'waitlist', created_at = ? WHERE event_id = ? AND user_id = ?")
+      .bind(now, ev.id, user.id).run();
+  } else {
+    await db.prepare("INSERT INTO registrations (event_id, user_id, status, ticket_code, created_at) VALUES (?, ?, 'waitlist', ?, ?)")
+      .bind(ev.id, user.id, newTicketCode(), now).run();
+  }
+  return c.json({ status: "waitlist" }, 201);
+});
+
+app.delete("/events/:id/register", async (c) => {
+  const user = requireUser(c);
+  const eventId = idParam(c);
+  await c.env.DB.prepare("UPDATE registrations SET status = 'cancelled' WHERE user_id = ? AND event_id = ? AND status != 'cancelled'")
+    .bind(user.id, eventId).run();
+  await promoteWaitlist(c, eventId);
+  return c.json({ ok: true });
+});
+
+app.get("/me/registrations", async (c) => {
+  const user = requireUser(c);
+  const { results } = await c.env.DB.prepare(
+    `SELECT r.id AS registration_id, r.status AS registration_status, r.ticket_code, r.created_at AS registered_at,
+            e.id, e.title, e.starts_at, e.location, e.category, e.image_url, e.status, u.name AS organizer_name
+     FROM registrations r JOIN events e ON e.id = r.event_id JOIN users u ON u.id = e.organizer_id
+     WHERE r.user_id = ? AND r.status != 'cancelled' AND e.status != 'removed'
+     ORDER BY e.starts_at`,
+  ).bind(user.id).all();
+  return c.json({ registrations: results });
+});
+
+// ---------- organizer ----------
+
+app.post("/events", async (c) => {
+  const user = requireUser(c, "organizer", "admin");
+  const e = parseEventInput(await body(c));
+  const res = await c.env.DB.prepare(
+    `INSERT INTO events (title, description, starts_at, location, category, image_url, capacity, organizer_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(e.title, e.description, e.starts_at, e.location, e.category, e.image_url, e.capacity, user.id).run();
+  return c.json({ event: await getEvent(c, Number(res.meta.last_row_id)) }, 201);
+});
+
+app.put("/events/:id", async (c) => {
+  const user = requireUser(c, "organizer", "admin");
+  const ev = await getEvent(c, idParam(c));
+  if (!canManage(user, ev)) throw new HttpError(403, "Vous ne pouvez modifier que vos événements");
+  if (ev.status === "removed") throw new HttpError(409, "Événement retiré par l'administration");
+  const e = parseEventInput(await body(c));
+  if (e.capacity < ev.registered_count) {
+    throw new HttpError(400, `Il y a déjà ${ev.registered_count} inscrits : impossible de descendre en dessous`);
+  }
+  await c.env.DB.prepare(
+    `UPDATE events SET title = ?, description = ?, starts_at = ?, location = ?, category = ?, image_url = ?, capacity = ? WHERE id = ?`,
+  ).bind(e.title, e.description, e.starts_at, e.location, e.category, e.image_url, e.capacity, ev.id).run();
+  await promoteWaitlist(c, ev.id);
+  return c.json({ event: await getEvent(c, ev.id) });
+});
+
+app.post("/events/:id/cancel", async (c) => {
+  const user = requireUser(c, "organizer", "admin");
+  const ev = await getEvent(c, idParam(c));
+  if (!canManage(user, ev)) throw new HttpError(403, "Vous ne pouvez annuler que vos événements");
+  await c.env.DB.prepare("UPDATE events SET status = 'cancelled' WHERE id = ? AND status = 'published'").bind(ev.id).run();
+  return c.json({ event: await getEvent(c, ev.id) });
+});
+
+app.get("/organizer/events", async (c) => {
+  const user = requireUser(c, "organizer", "admin");
+  const { results } = await c.env.DB.prepare(`${EVENT_SELECT} WHERE e.organizer_id = ? AND e.status != 'removed' ORDER BY e.starts_at DESC`)
+    .bind(user.id).all();
+  return c.json({ events: results });
+});
+
+app.get("/events/:id/attendees", async (c) => {
+  const user = requireUser(c, "organizer", "admin");
+  const ev = await getEvent(c, idParam(c));
+  if (!canManage(user, ev)) throw new HttpError(403, "Accès refusé");
+  const { results } = await c.env.DB.prepare(
+    `SELECT r.id, r.status, r.ticket_code, r.created_at, u.name, u.email
+     FROM registrations r JOIN users u ON u.id = r.user_id
+     WHERE r.event_id = ? AND r.status != 'cancelled' ORDER BY r.status, r.created_at`,
+  ).bind(ev.id).all();
+  return c.json({ event: ev, attendees: results });
+});
+
+// ---------- admin ----------
+
+app.get("/admin/events", async (c) => {
+  requireUser(c, "admin");
+  const { results } = await c.env.DB.prepare(`${EVENT_SELECT} ORDER BY e.starts_at DESC`).all();
+  return c.json({ events: results });
+});
+
+app.get("/admin/registrations", async (c) => {
+  requireUser(c, "admin");
+  const { results } = await c.env.DB.prepare(
+    `SELECT r.id, r.status, r.ticket_code, r.created_at, u.name AS user_name, u.email AS user_email,
+            e.id AS event_id, e.title AS event_title, e.starts_at
+     FROM registrations r JOIN users u ON u.id = r.user_id JOIN events e ON e.id = r.event_id
+     ORDER BY r.created_at DESC LIMIT 500`,
+  ).all();
+  return c.json({ registrations: results });
+});
+
+app.get("/admin/stats", async (c) => {
+  requireUser(c, "admin");
+  const row = await c.env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM users) AS users,
+            (SELECT COUNT(*) FROM events WHERE status = 'published') AS published_events,
+            (SELECT COUNT(*) FROM registrations WHERE status = 'confirmed') AS confirmed_registrations`,
+  ).first();
+  return c.json({ stats: row });
+});
+
+app.delete("/admin/events/:id", async (c) => {
+  requireUser(c, "admin");
+  const id = idParam(c);
+  await c.env.DB.prepare("UPDATE events SET status = 'removed' WHERE id = ?").bind(id).run();
+  return c.json({ ok: true });
+});
+
+app.notFound((c) => c.json({ error: "Route inconnue" }, 404));
+
+export default app;

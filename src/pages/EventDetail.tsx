@@ -1,0 +1,187 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { useAuth } from "../auth";
+import { Button, CategoryPill, ErrorNote, EventImage, Icon, PlacesInfo, Spinner, Empty, Page } from "../components/ui";
+import { api, fmtLong, fmtTime, placesLeft, type EventItem, type Registration } from "../lib";
+
+type Detail = { event: EventItem; my_registration: Registration | null; can_manage: boolean };
+
+export default function EventDetail() {
+  const { id } = useParams();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [data, setData] = useState<Detail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    api<Detail>(`/events/${id}`)
+      .then(setData)
+      .catch((e) => (e.status === 404 ? setNotFound(true) : setError(e.message)));
+  }, [id]);
+  useEffect(load, [load]);
+
+  const flash = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2500);
+  };
+
+  const register = async () => {
+    if (!user) return navigate(`/login?next=/events/${id}`);
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ status: string }>(`/events/${id}/register`, { method: "POST" });
+      flash(r.status === "waitlist" ? "Vous êtes sur liste d'attente" : "Inscription confirmée !");
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unregister = async () => {
+    if (!confirm("Annuler votre inscription ?")) return;
+    setBusy(true);
+    try {
+      await api(`/events/${id}/register`, { method: "DELETE" });
+      flash("Inscription annulée");
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const share = async () => {
+    const url = window.location.href;
+    if (navigator.share) {
+      await navigator.share({ title: data?.event.title, url }).catch(() => {});
+    } else {
+      await navigator.clipboard.writeText(url);
+      flash("Lien copié");
+    }
+  };
+
+  if (notFound)
+    return (
+      <Page>
+        <Empty title="Événement introuvable" text="Il a peut-être été retiré." action={<Link to="/" className="font-bold text-accent">Retour aux événements</Link>} />
+      </Page>
+    );
+  if (!data) return error ? <Page><ErrorNote message={error} /></Page> : <Spinner />;
+
+  const { event: ev, my_registration: reg, can_manage } = data;
+  const full = placesLeft(ev) === 0;
+  const closed = ev.status !== "published";
+
+  return (
+    <div className="mx-auto max-w-3xl pb-48">
+      <div className="relative">
+        <EventImage event={ev} className="aspect-[4/3] w-full sm:aspect-[16/8] sm:rounded-b-[32px]" />
+        <div className="absolute inset-0 bg-gradient-to-t from-ink via-ink/30 to-black/40 sm:rounded-b-[32px]" />
+        <div className="absolute inset-x-0 top-0 flex justify-between p-4">
+          <button onClick={() => (history.length > 1 ? navigate(-1) : navigate("/"))} className="flex size-10 items-center justify-center rounded-full bg-black/50 backdrop-blur" aria-label="Retour">
+            <Icon name="back" />
+          </button>
+          <button onClick={share} className="flex size-10 items-center justify-center rounded-full bg-black/50 backdrop-blur" aria-label="Partager">
+            <Icon name="share" />
+          </button>
+        </div>
+        <div className="absolute inset-x-0 bottom-0 px-4 pb-2">
+          <CategoryPill category={ev.category} />
+          <h1 className="mt-3 text-[32px] font-black leading-[1.05] tracking-tight">{ev.title}</h1>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-6 px-4 pt-4">
+        {closed && (
+          <p className="rounded-2xl bg-red-500/10 px-4 py-3 text-sm font-bold text-red-400">
+            {ev.status === "cancelled" ? "Cet événement a été annulé par l'organisateur." : "Cet événement a été retiré."}
+          </p>
+        )}
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <InfoRow icon="calendar" title={fmtLong(ev.starts_at)} sub={`À partir de ${fmtTime(ev.starts_at)}`} />
+          <InfoRow icon="pin" title={ev.location} sub={`Organisé par ${ev.organizer_name}`} />
+        </div>
+
+        <div className="rounded-3xl bg-card p-4">
+          <PlacesInfo event={ev} />
+          {ev.waitlist_count > 0 && <p className="mt-2 text-xs text-muted">{ev.waitlist_count} personne(s) en liste d'attente</p>}
+        </div>
+
+        {ev.description && (
+          <section>
+            <h2 className="mb-2 text-sm font-bold uppercase tracking-wider text-muted">À propos</h2>
+            <p className="whitespace-pre-line leading-relaxed text-white/90">{ev.description}</p>
+          </section>
+        )}
+
+        {can_manage && (
+          <div className="flex flex-wrap gap-2">
+            <Link to={`/organizer/events/${ev.id}/edit`}><Button variant="ghost"><Icon name="edit" className="size-4" />Modifier</Button></Link>
+            <Link to={`/organizer/events/${ev.id}`}><Button variant="ghost"><Icon name="users" className="size-4" />Voir les inscrits</Button></Link>
+          </div>
+        )}
+        <ErrorNote message={error} />
+      </div>
+
+      {/* Sticky call to action above the tab bar */}
+      <div className="fixed inset-x-0 bottom-[72px] z-20 px-4">
+        <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-3xl border border-line bg-card/95 p-3 shadow-2xl backdrop-blur-xl">
+          {reg ? (
+            <>
+              <div className="flex-1 pl-2">
+                <p className={`flex items-center gap-1.5 font-black ${reg.status === "confirmed" ? "text-emerald-400" : "text-amber-400"}`}>
+                  <Icon name={reg.status === "confirmed" ? "check" : "clock"} className="size-4" />
+                  {reg.status === "confirmed" ? "Vous êtes inscrit" : "Liste d'attente"}
+                </p>
+                <button onClick={unregister} disabled={busy} className="text-xs font-semibold text-muted underline">
+                  Annuler mon inscription
+                </button>
+              </div>
+              {reg.status === "confirmed" && (
+                <Link to="/tickets"><Button>Mon billet</Button></Link>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex-1 pl-2">
+                <p className="font-black">Gratuit</p>
+                <p className="text-xs text-muted">{closed ? "Inscriptions fermées" : full ? "Complet" : `${placesLeft(ev)} places restantes`}</p>
+              </div>
+              <Button onClick={register} loading={busy} disabled={closed} className="min-w-40">
+                {!user ? "Se connecter" : full ? "Liste d'attente" : "S'inscrire"}
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {toast && (
+        <div className="fixed inset-x-0 top-4 z-40 flex justify-center px-4">
+          <p className="rounded-full bg-white px-5 py-2.5 text-sm font-bold text-ink shadow-2xl">{toast}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InfoRow({ icon, title, sub }: { icon: "calendar" | "pin"; title: string; sub: string }) {
+  return (
+    <div className="flex items-center gap-3 rounded-3xl bg-card p-4">
+      <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+        <Icon name={icon} />
+      </div>
+      <div className="min-w-0">
+        <p className="truncate font-bold">{title}</p>
+        <p className="truncate text-sm text-muted">{sub}</p>
+      </div>
+    </div>
+  );
+}
