@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT    NOT NULL,
   role          TEXT    NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'organizer', 'admin')),
   email_verified_at TEXT, -- NULL until the user clicks the confirmation link
+  avatar_url    TEXT,    -- profile photo (/api/images/<id>), shown when the ticket is scanned
   created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
