@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { useAuth } from "../auth";
 import { api, CATEGORIES, fmtTime, type Category, type EventItem } from "../lib";
 import { Icon, Page } from "../components/ui";
 
@@ -29,7 +30,9 @@ const DOT: Record<Category, string> = {
   outing: "bg-cyan-400",
 };
 
-const DURATION_MIN = 120; // events have a start time only: shown as 2 hours, as in the .ics file
+const DURATION_MIN = 120; // events without an end time are shown as 2 hours, as in the .ics file
+const minutes = (e: EventItem) =>
+  e.ends_at ? Math.max(30, (Date.parse(e.ends_at) - Date.parse(e.starts_at)) / 60_000) : DURATION_MIN;
 const HOUR_PX = 52;
 const WEEKDAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 
@@ -80,17 +83,41 @@ export default function Calendar() {
   const [params, setParams] = useSearchParams();
   const view = (VIEWS.some((v) => v.key === params.get("view")) ? params.get("view") : "week") as View;
   const date = parse(params.get("date"));
-  const [events, setEvents] = useState<EventItem[] | null>(null);
+  const { user } = useAuth();
+  const [all, setAll] = useState<EventItem[] | null>(null);
+  const [mine, setMine] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const onlyMine = params.get("mine") === "1";
+  const hidden = new Set((params.get("hide") ?? "").split(",").filter(Boolean));
   const [from, to] = range(view, date);
 
-  const go = (v: View, d: Date) => setParams({ view: v, date: iso(d) }, { replace: true });
+  // View, date and filters live in the URL, so a shared link opens the same calendar.
+  const update = (changes: Record<string, string | null>) => {
+    const next = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(changes)) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
+    setParams(next, { replace: true });
+  };
+  const go = (v: View, d: Date) => update({ view: v, date: iso(d) });
+  const toggleCategory = (c: Category) => {
+    const next = new Set(hidden);
+    if (next.has(c)) next.delete(c);
+    else next.add(c);
+    update({ hide: [...next].join(",") || null });
+  };
 
   useEffect(() => {
-    setEvents(null);
-    api<{ events: EventItem[] }>(`/calendar?from=${from.toISOString()}&to=${to.toISOString()}`)
-      .then((r) => setEvents(r.events), (e: Error) => setError(e.message));
-  }, [from.getTime(), to.getTime()]); // eslint-disable-line react-hooks/exhaustive-deps
+    setAll(null);
+    api<{ events: EventItem[]; mine: number[] }>(`/calendar?from=${from.toISOString()}&to=${to.toISOString()}`)
+      .then((r) => {
+        setAll(r.events);
+        setMine(r.mine);
+      }, (e: Error) => setError(e.message));
+  }, [from.getTime(), to.getTime(), user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const events = all && all.filter((e) => !hidden.has(e.category) && (!onlyMine || mine.includes(e.id)));
 
   return (
     <Page className="max-w-5xl">
@@ -115,18 +142,29 @@ export default function Calendar() {
         <button onClick={() => go(view, new Date())} className="shrink-0 rounded-full bg-raised px-3 py-2 text-xs font-bold">Aujourd'hui</button>
       </div>
 
+      <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4">
+        {user && (
+          <button onClick={() => update({ mine: onlyMine ? null : "1" })} className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${onlyMine ? "bg-brand text-white" : "bg-card text-muted"}`}>
+            <Icon name="ticket" className="size-3.5" />Mes événements
+          </button>
+        )}
+        {CATEGORIES.map((c) => (
+          <button key={c.value} onClick={() => toggleCategory(c.value)} aria-pressed={!hidden.has(c.value)} className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${hidden.has(c.value) ? "bg-card text-muted line-through opacity-60" : "bg-raised"}`}>
+            <span className={`size-2.5 rounded-full ${DOT[c.value]}`} />{c.label}
+          </button>
+        ))}
+      </div>
+
       <div className="mt-4">
         {error && <p className="text-sm text-red-400">{error}</p>}
         {(view === "day" || view === "week") && <TimeGrid days={view === "day" ? [startOfDay(date)] : Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(date), i))} events={events ?? []} onDay={(d) => go("day", d)} />}
         {view === "month" && <MonthGrid date={date} events={events ?? []} onDay={(d) => go("day", d)} />}
         {view === "year" && <YearGrid year={date.getFullYear()} events={events ?? []} onMonth={(d) => go("month", d)} onDay={(d) => go("day", d)} />}
-        {events && events.length === 0 && <p className="mt-3 text-center text-sm text-muted">Aucun événement sur cette période.</p>}
-      </div>
-
-      <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1">
-        {CATEGORIES.map((c) => (
-          <span key={c.value} className="flex items-center gap-1.5 text-xs text-muted"><span className={`size-2.5 rounded-full ${DOT[c.value]}`} />{c.label}</span>
-        ))}
+        {events && events.length === 0 && (
+          <p className="mt-3 text-center text-sm text-muted">
+            {onlyMine ? "Tu n'es inscrit à aucun événement sur cette période." : "Aucun événement sur cette période."}
+          </p>
+        )}
       </div>
     </Page>
   );
@@ -156,7 +194,7 @@ function TimeGrid({ days, events, onDay }: { days: Date[]; events: EventItem[]; 
           const start = new Date(e.starts_at).getTime();
           let lane = lanes.findIndex((end) => end <= start);
           if (lane === -1) lane = lanes.push(0) - 1;
-          lanes[lane] = start + DURATION_MIN * 60_000;
+          lanes[lane] = start + minutes(e) * 60_000;
           return { e, lane };
         });
         return placed.map((p) => ({ ...p, lanes: lanes.length }));
@@ -194,7 +232,7 @@ function TimeGrid({ days, events, onDay }: { days: Date[]; events: EventItem[]; 
             {columns[di].map(({ e, lane, lanes }) => {
               const s = new Date(e.starts_at);
               const top = ((s.getHours() - firstHour) * 60 + s.getMinutes()) * (HOUR_PX / 60);
-              const height = Math.min(DURATION_MIN, (24 - s.getHours()) * 60 - s.getMinutes()) * (HOUR_PX / 60);
+              const height = Math.min(minutes(e), (24 - s.getHours()) * 60 - s.getMinutes()) * (HOUR_PX / 60);
               return (
                 <button
                   key={e.id}
@@ -203,7 +241,7 @@ function TimeGrid({ days, events, onDay }: { days: Date[]; events: EventItem[]; 
                   style={{ top, height: height - 2, left: `calc(${(lane / lanes) * 100}% + 2px)`, width: `calc(${100 / lanes}% - 4px)` }}
                   title={`${fmtTime(e.starts_at)} ${e.title} · ${e.location}`}
                 >
-                  <p className="text-[10px] font-bold opacity-90">{fmtTime(e.starts_at)}</p>
+                  <p className="text-[10px] font-bold opacity-90">{fmtTime(e.starts_at)}{e.ends_at ? ` – ${fmtTime(e.ends_at)}` : ""}</p>
                   <p className={`font-extrabold leading-tight ${days.length === 1 ? "text-sm" : "text-[10px] sm:text-xs"}`}>{e.title}</p>
                   {days.length === 1 && <p className="mt-0.5 truncate text-xs opacity-90">{e.location} · {e.registered_count}/{e.capacity} inscrits</p>}
                 </button>

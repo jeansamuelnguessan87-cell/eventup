@@ -15,6 +15,7 @@ type Question = {
   avatar_url: string | null;
   mine: boolean;
   can_delete: boolean;
+  reported: boolean;
 };
 
 const ago = (iso: string) => {
@@ -88,6 +89,12 @@ export function Questions({ eventId, organizer, open }: { eventId: number; organ
     }
   };
 
+  const report = async (id: number) => {
+    if (!confirm("Signaler cette question à l'administration (insulte, spam, hors sujet) ?")) return;
+    await api(`/events/${eventId}/questions/${id}/report`, { method: "POST" }).catch((e: Error) => setError(e.message));
+    load();
+  };
+
   const remove = async (id: number) => {
     if (!confirm("Supprimer cette question ?")) return;
     await api(`/events/${eventId}/questions/${id}`, { method: "DELETE" }).catch((e: Error) => setError(e.message));
@@ -118,6 +125,9 @@ export function Questions({ eventId, organizer, open }: { eventId: number; organ
                     </button>
                   )}
                   {q.can_delete && <button onClick={() => remove(q.id)} className="text-muted">Supprimer</button>}
+                  {user && !q.mine && (q.reported
+                    ? <span className="font-semibold text-muted">Signalée</span>
+                    : <button onClick={() => report(q.id)} className="text-muted">Signaler</button>)}
                 </div>
               </div>
             </div>

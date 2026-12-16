@@ -38,9 +38,23 @@ type Stats = {
   confirmed_registrations: number;
   checked_in: number;
   questions: number;
+  reported_questions: number;
+  average_rating: number | null;
+  reviews: number;
 };
 type Weekly = { weeks: string[]; series: { users: number[]; events: number[]; registrations: number[] } };
-type Tab = "users" | "events" | "registrations";
+type Tab = "users" | "events" | "registrations" | "questions";
+type AdminQuestion = {
+  id: number;
+  event_id: number;
+  event_title: string;
+  body: string;
+  answer: string | null;
+  created_at: string;
+  name: string;
+  email: string;
+  reports: number;
+};
 
 const REG_STATUS = {
   confirmed: { label: "Confirmée", cls: "text-emerald-400" },
@@ -51,6 +65,7 @@ const REG_STATUS = {
 const USER_FILTERS = { all: "Tous", pending: "Demandes", student: "Étudiants", organizer: "Organisateurs", admin: "Admins" } as const;
 const EVENT_FILTERS = { all: "Tous", published: "En ligne", cancelled: "Annulés", removed: "Retirés" } as const;
 const REG_FILTERS = { all: "Toutes", confirmed: "Confirmées", waitlist: "Attente", cancelled: "Annulées" } as const;
+const QUESTION_FILTERS = { reported: "Signalées", unanswered: "Sans réponse", all: "Toutes" } as const;
 
 const matches = (q: string, ...fields: (string | undefined)[]) => {
   const needle = q.trim().toLowerCase();
@@ -84,6 +99,7 @@ export default function Admin() {
   const [tab, setTab] = useState<Tab>("users");
   const [events, setEvents] = useState<EventItem[] | null>(null);
   const [regs, setRegs] = useState<AdminRegistration[] | null>(null);
+  const [questions, setQuestions] = useState<AdminQuestion[] | null>(null);
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [weekly, setWeekly] = useState<Weekly | null>(null);
@@ -93,6 +109,7 @@ export default function Admin() {
   const [userFilter, setUserFilter] = useState<keyof typeof USER_FILTERS>("all");
   const [eventFilter, setEventFilter] = useState<keyof typeof EVENT_FILTERS>("all");
   const [regFilter, setRegFilter] = useState<keyof typeof REG_FILTERS>("all");
+  const [questionFilter, setQuestionFilter] = useState<keyof typeof QUESTION_FILTERS>("reported");
 
   const load = useCallback(() => {
     Promise.all([
@@ -100,8 +117,10 @@ export default function Admin() {
       api<{ registrations: AdminRegistration[] }>("/admin/registrations"),
       api<{ users: AdminUser[] }>("/admin/users"),
       api<{ stats: Stats } & Weekly>("/admin/stats"),
+      api<{ questions: AdminQuestion[] }>("/admin/questions"),
     ])
-      .then(([e, r, u, s]) => {
+      .then(([e, r, u, s, q]) => {
+        setQuestions(q.questions);
         setEvents(e.events);
         setRegs(r.registrations);
         setUsers(u.users);
@@ -157,8 +176,23 @@ export default function Admin() {
     [regs, query, regFilter],
   );
 
-  const tabs: Record<Tab, string> = { users: "Utilisateurs", events: "Événements", registrations: "Inscriptions" };
-  const placeholder = { users: "Nom ou e-mail", events: "Titre, lieu ou organisateur", registrations: "Participant, événement ou code billet" }[tab];
+  const filteredQuestions = useMemo(
+    () =>
+      questions?.filter(
+        (q) =>
+          matches(query, q.body, q.name, q.email, q.event_title) &&
+          (questionFilter === "all" || (questionFilter === "reported" ? q.reports > 0 : !q.answer)),
+      ),
+    [questions, query, questionFilter],
+  );
+
+  const tabs: Record<Tab, string> = { users: "Utilisateurs", events: "Événements", registrations: "Inscriptions", questions: "Questions" };
+  const placeholder = {
+    users: "Nom ou e-mail",
+    events: "Titre, lieu ou organisateur",
+    registrations: "Participant, événement ou code billet",
+    questions: "Texte, auteur ou événement",
+  }[tab];
 
   return (
     <Page>
@@ -171,6 +205,7 @@ export default function Admin() {
           <Stat value={stats.organizers} label="organisateurs" />
           <Stat value={stats.checked_in} label="entrées scannées" />
           <Stat value={stats.questions} label="questions posées" />
+          <Stat value={stats.reviews} label={stats.average_rating != null ? `avis · ${stats.average_rating.toLocaleString("fr-FR")} ★ en moyenne` : "avis"} />
         </div>
       )}
       {weekly && <WeeklyChart data={weekly} />}
@@ -206,6 +241,9 @@ export default function Admin() {
               {t === "users" && !!stats?.pending_organizers && (
                 <span className="ml-1.5 rounded-full bg-accent px-1.5 text-[11px] text-white">{stats.pending_organizers}</span>
               )}
+              {t === "questions" && !!stats?.reported_questions && (
+                <span className="ml-1.5 rounded-full bg-hot px-1.5 text-[11px] text-white">{stats.reported_questions}</span>
+              )}
             </button>
           ))}
         </div>
@@ -221,6 +259,7 @@ export default function Admin() {
         {tab === "users" && <Chips options={USER_FILTERS} value={userFilter} onChange={setUserFilter} />}
         {tab === "events" && <Chips options={EVENT_FILTERS} value={eventFilter} onChange={setEventFilter} />}
         {tab === "registrations" && <Chips options={REG_FILTERS} value={regFilter} onChange={setRegFilter} />}
+        {tab === "questions" && <Chips options={QUESTION_FILTERS} value={questionFilter} onChange={setQuestionFilter} />}
       </div>
 
       <div className="mt-4 flex flex-col gap-3">
@@ -347,6 +386,38 @@ export default function Admin() {
             </div>
           ))}
         {tab === "events" && filteredEvents?.length === 0 && <p className="rounded-3xl bg-card p-6 text-center text-muted">Aucun événement</p>}
+
+        {tab === "questions" &&
+          filteredQuestions?.map((q) => (
+            <div key={q.id} className={`rounded-3xl p-4 ${q.reports > 0 ? "border border-hot/40 bg-hot/10" : "bg-card"}`}>
+              <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+                {q.reports > 0 && <span className="rounded-full bg-hot px-2 py-0.5 font-bold text-white">{q.reports} signalement{q.reports > 1 ? "s" : ""}</span>}
+                <span className="font-bold text-white">{q.name}</span>
+                <span className="truncate">{q.email}</span>
+              </p>
+              <p className="mt-1 whitespace-pre-line break-words text-sm">{q.body}</p>
+              {q.answer && <p className="mt-1 border-l-2 border-accent pl-2 text-xs text-muted">Réponse : {q.answer}</p>}
+              <Link to={`/events/${q.event_id}#questions`} className="mt-1 block truncate text-xs font-bold text-accent hover:underline">{q.event_title}</Link>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  variant="danger"
+                  className={smallBtn}
+                  loading={busy === `question-${q.id}`}
+                  onClick={() => act(`question-${q.id}`, () => api(`/events/${q.event_id}/questions/${q.id}`, { method: "DELETE" }), "Supprimer cette question pour tout le monde ?")}
+                >
+                  Supprimer
+                </Button>
+                {q.reports > 0 && (
+                  <Button variant="ghost" className={smallBtn} loading={busy === `keep-${q.id}`} onClick={() => act(`keep-${q.id}`, () => api(`/admin/questions/${q.id}/reports`, { method: "DELETE" }))}>
+                    Garder (ignorer les signalements)
+                  </Button>
+                )}
+              </div>
+            </div>
+          ))}
+        {tab === "questions" && filteredQuestions?.length === 0 && (
+          <p className="rounded-3xl bg-card p-6 text-center text-muted">{questionFilter === "reported" ? "Aucune question signalée 👌" : "Aucune question"}</p>
+        )}
 
         {tab === "registrations" && filteredRegs && (
           <div className="overflow-hidden rounded-3xl bg-card">

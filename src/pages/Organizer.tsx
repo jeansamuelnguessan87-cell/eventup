@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { Button, Empty, ErrorNote, EventImage, Icon, Page, PlacesInfo, Spinner } from "../components/ui";
 import { api, fmtTime, fmtWeekday, type EventItem } from "../lib";
+import { Stars } from "../components/Reviews";
 
 export const STATUS_LABEL: Record<EventItem["status"], { label: string; cls: string }> = {
   published: { label: "En ligne", cls: "bg-emerald-500/15 text-emerald-400" },
@@ -13,6 +14,7 @@ export default function Organizer() {
   const [events, setEvents] = useState<EventItem[] | null>(null);
   const [all, setAll] = useState<EventItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [rating, setRating] = useState<{ average: number | null; count: number } | null>(null);
 
   // Every organizer can check tickets in at the door, for any event (not only their own).
   useEffect(() => {
@@ -25,6 +27,9 @@ export default function Organizer() {
       .catch((e) => setError(e.message));
   }, []);
   useEffect(load, [load]);
+  useEffect(() => {
+    api<{ average: number | null; count: number }>("/organizer/rating").then(setRating, () => {});
+  }, []);
 
   const cancel = async (ev: EventItem) => {
     if (!confirm(`Annuler « ${ev.title} » ? Les inscrits verront l'événement comme annulé.`)) return;
@@ -57,6 +62,13 @@ export default function Organizer() {
           <Stat value={totals.events} label="en ligne" />
           <Stat value={totals.registered} label="inscrits" />
           <Stat value={Math.max(0, totals.capacity - totals.registered)} label="places libres" />
+        </div>
+      )}
+      {rating && rating.count > 0 && rating.average != null && (
+        <div className="mt-2 flex items-center gap-3 rounded-3xl bg-card px-4 py-3">
+          <p className="text-2xl font-black">{rating.average.toLocaleString("fr-FR", { minimumFractionDigits: 1 })}</p>
+          <Stars value={rating.average} />
+          <p className="text-xs font-semibold text-muted">note moyenne · {rating.count} avis</p>
         </div>
       )}
 

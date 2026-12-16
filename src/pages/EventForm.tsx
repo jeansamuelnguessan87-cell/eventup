@@ -7,13 +7,15 @@ type FormState = {
   title: string;
   category: Category;
   starts_at: string; // datetime-local value
+  ends_at: string; // datetime-local value, optional
+  repeat_weeks: string;
   location: string;
   capacity: string;
   image_url: string;
   description: string;
 };
 
-const EMPTY: FormState = { title: "", category: "party", starts_at: "", location: "", capacity: "50", image_url: "", description: "" };
+const EMPTY: FormState = { title: "", category: "party", starts_at: "", ends_at: "", repeat_weeks: "0", location: "", capacity: "50", image_url: "", description: "" };
 
 export default function EventForm() {
   const { id } = useParams();
@@ -37,6 +39,8 @@ export default function EventForm() {
           title: e.title,
           category: e.category,
           starts_at: isoToLocalInput(e.starts_at),
+          ends_at: e.ends_at ? isoToLocalInput(e.ends_at) : "",
+          repeat_weeks: "0",
           location: e.location,
           capacity: String(e.capacity),
           image_url: e.image_url,
@@ -71,7 +75,13 @@ export default function EventForm() {
     setBusy(true);
     setError(null);
     try {
-      const payload = { ...form, starts_at: localInputToIso(form.starts_at), capacity: Number(form.capacity) };
+      const payload = {
+        ...form,
+        starts_at: localInputToIso(form.starts_at),
+        ends_at: form.ends_at ? localInputToIso(form.ends_at) : null,
+        capacity: Number(form.capacity),
+        repeat_weeks: editing ? 0 : Number(form.repeat_weeks),
+      };
       const r = await api<{ event: EventItem }>(editing ? `/events/${id}` : "/events", { method: editing ? "PUT" : "POST", body: payload });
       navigate(`/events/${r.event.id}`, { replace: true });
     } catch (err) {
@@ -112,12 +122,25 @@ export default function EventForm() {
         </Field>
 
         <div className="grid gap-5 sm:grid-cols-2">
-          <Field label="Date et heure">
+          <Field label="Début">
             <input className={inputClass} type="datetime-local" required value={form.starts_at} onChange={(e) => set("starts_at", e.target.value)} />
+          </Field>
+          <Field label="Fin" hint="Facultatif : sinon 2 heures dans l'agenda">
+            <input className={inputClass} type="datetime-local" min={form.starts_at || undefined} value={form.ends_at} onChange={(e) => set("ends_at", e.target.value)} />
           </Field>
           <Field label="Nombre de places" hint={editing && registered > 0 ? `${registered} inscrits : minimum ${registered}` : undefined}>
             <input className={inputClass} type="number" required min={Math.max(1, registered)} max={100000} value={form.capacity} onChange={(e) => set("capacity", e.target.value)} />
           </Field>
+          {!editing && (
+            <Field label="Répéter" hint="Crée aussi l'événement les semaines suivantes (clubs, entraînements)">
+              <select className={inputClass} value={form.repeat_weeks} onChange={(e) => set("repeat_weeks", e.target.value)}>
+                <option value="0">Une seule fois</option>
+                {[1, 2, 3, 4, 5, 7, 11].map((n) => (
+                  <option key={n} value={n}>Chaque semaine, {n + 1} séances</option>
+                ))}
+              </select>
+            </Field>
+          )}
         </div>
 
         <Field label="Lieu">

@@ -2,6 +2,8 @@
 DELETE FROM registrations;
 DELETE FROM sessions;
 DELETE FROM email_tokens;
+DELETE FROM question_reports;
+DELETE FROM event_reviews;
 DELETE FROM event_questions;
 DELETE FROM notifications;
 DELETE FROM push_subscriptions;

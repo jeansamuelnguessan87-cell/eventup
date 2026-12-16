@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS events (
   title        TEXT    NOT NULL,
   description  TEXT    NOT NULL DEFAULT '',
   starts_at    TEXT    NOT NULL, -- ISO 8601, UTC
+  ends_at      TEXT,             -- ISO 8601, UTC; NULL: shown as 2 hours
   location     TEXT    NOT NULL,
   category     TEXT    NOT NULL CHECK (category IN ('party', 'talk', 'sport', 'workshop', 'outing', 'tournament')),
   image_url    TEXT    NOT NULL DEFAULT '',
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS registrations (
   created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   reminded_at   TEXT, -- day-before reminder e-mail sent
   checked_in_at TEXT, -- ticket scanned at the entrance
+  review_asked_at TEXT, -- "give your review" sent after the event
   UNIQUE (user_id, event_id)
 );
 CREATE INDEX IF NOT EXISTS idx_registrations_event ON registrations(event_id, status);
@@ -134,3 +136,19 @@ CREATE TABLE IF NOT EXISTS event_questions (
   created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_questions_event ON event_questions(event_id, created_at);
+
+CREATE TABLE IF NOT EXISTS event_reviews (
+  event_id   INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  rating     INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  comment    TEXT    NOT NULL DEFAULT '',
+  created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (event_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS question_reports (
+  question_id INTEGER NOT NULL REFERENCES event_questions(id) ON DELETE CASCADE,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (question_id, user_id)
+);
