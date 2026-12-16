@@ -11,7 +11,13 @@ export const STATUS_LABEL: Record<EventItem["status"], { label: string; cls: str
 
 export default function Organizer() {
   const [events, setEvents] = useState<EventItem[] | null>(null);
+  const [all, setAll] = useState<EventItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Every organizer can check tickets in at the door, for any event (not only their own).
+  useEffect(() => {
+    api<{ events: EventItem[] }>("/events").then((r) => setAll(r.events), () => setAll([]));
+  }, []);
 
   const load = useCallback(() => {
     api<{ events: EventItem[] }>("/organizer/events")
@@ -40,7 +46,7 @@ export default function Organizer() {
   return (
     <Page>
       <div className="flex items-center justify-between py-2">
-        <h1 className="text-3xl font-black tracking-tight">Mes événements</h1>
+        <h1 className="text-3xl font-black tracking-tight">Organiser</h1>
         <Link to="/organizer/new">
           <Button className="px-4"><Icon name="plus" className="size-4" />Créer</Button>
         </Link>
@@ -54,11 +60,35 @@ export default function Organizer() {
         </div>
       )}
 
-      <div className="mt-6 flex flex-col gap-4">
+      {all && all.length > 0 && (
+        <section className="mt-6">
+          <h2 className="flex items-center gap-2 text-lg font-extrabold"><Icon name="scan" className="size-5 text-accent" />Valider les billets à l'entrée</h2>
+          <p className="text-sm text-muted">Tous les organisateurs peuvent scanner les billets de n'importe quel événement.</p>
+          <div className="mt-3 overflow-hidden rounded-3xl bg-card">
+            {all.map((ev) => (
+              <Link
+                key={ev.id}
+                to={`/organizer/events/${ev.id}/scan`}
+                className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-0 hover:bg-raised"
+              >
+                <EventImage event={ev} className="size-12 shrink-0 rounded-xl" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-bold">{ev.title}</p>
+                  <p className="truncate text-xs text-muted">{fmtWeekday(ev.starts_at)} · {fmtTime(ev.starts_at)} · {ev.organizer_name}</p>
+                </div>
+                <span className="flex shrink-0 items-center gap-1 rounded-full bg-brand px-3 py-1.5 text-xs font-bold"><Icon name="scan" className="size-4" />Scanner</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <h2 className="mt-8 text-lg font-extrabold">Mes événements</h2>
+      <div className="mt-3 flex flex-col gap-4">
         <ErrorNote message={error} />
         {!events && !error && <Spinner />}
         {events?.length === 0 && (
-          <Empty title="Aucun événement" text="Créez votre premier événement, il sera visible immédiatement par les étudiants." action={<Link to="/organizer/new"><Button>Créer un événement</Button></Link>} />
+          <Empty title="Aucun événement à vous" text="Créez votre premier événement, il sera visible immédiatement par les étudiants." action={<Link to="/organizer/new"><Button>Créer un événement</Button></Link>} />
         )}
         {events?.map((ev) => (
           <div key={ev.id} className="rounded-3xl bg-card p-3">

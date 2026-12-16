@@ -28,6 +28,10 @@ export default function Scan() {
   const [results, setResults] = useState<Result[]>([]);
   const [manual, setManual] = useState("");
   const [checked, setChecked] = useState(0);
+  const [title, setTitle] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ event: { title: string } }>(`/events/${id}`).then((r) => setTitle(r.event.title), () => {});
+  }, [id]);
   const lastCode = useRef<{ code: string; at: number } | null>(null);
   const busy = useRef(false);
 
@@ -143,6 +147,7 @@ export default function Scan() {
         </button>
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-black tracking-tight">Scanner les billets</h1>
+          {title && <p className="truncate text-sm font-bold text-accent">{title}</p>}
           <p className="text-sm text-muted">{checked > 0 ? `${checked} entrée${checked > 1 ? "s" : ""} validée${checked > 1 ? "s" : ""} sur cet appareil` : "Visez le QR code du billet"}</p>
         </div>
       </div>
