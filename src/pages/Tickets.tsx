@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import QRCode from "qrcode";
-import { Empty, ErrorNote, EventImage, Icon, Page, Spinner, Button } from "../components/ui";
-import { api, fmtLong, fmtTime, type Category } from "../lib";
+import { Empty, ErrorNote, EventCard, EventImage, Icon, Page, Spinner, Button } from "../components/ui";
+import { api, fmtLong, fmtTime, type Category, type EventItem } from "../lib";
 
 type TicketRow = {
   registration_id: number;
@@ -21,12 +21,16 @@ type TicketRow = {
 export default function Tickets() {
   const [rows, setRows] = useState<TicketRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<"upcoming" | "past">("upcoming");
+  const [tab, setTab] = useState<"upcoming" | "past" | "favorites">("upcoming");
+  const [favorites, setFavorites] = useState<EventItem[] | null>(null);
 
   useEffect(() => {
     api<{ registrations: TicketRow[] }>("/me/registrations")
       .then((r) => setRows(r.registrations))
       .catch((e) => setError(e.message));
+    api<{ events: EventItem[] }>("/me/favorites")
+      .then((r) => setFavorites(r.events))
+      .catch(() => setFavorites([]));
   }, []);
 
   const now = Date.now() - 6 * 3600_000;
@@ -36,25 +40,36 @@ export default function Tickets() {
     <Page>
       <h1 className="py-2 text-3xl font-black tracking-tight">Mes billets</h1>
       <div className="mt-3 inline-flex rounded-full bg-card p-1">
-        {(["upcoming", "past"] as const).map((t) => (
+        {(["upcoming", "past", "favorites"] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`rounded-full px-4 py-2 text-sm font-bold ${tab === t ? "bg-white text-ink" : "text-muted"}`}>
-            {t === "upcoming" ? "À venir" : "Passés"}
+            {t === "upcoming" ? "À venir" : t === "past" ? "Passés" : `Favoris${favorites?.length ? ` (${favorites.length})` : ""}`}
           </button>
         ))}
       </div>
       <div className="mt-6 flex flex-col gap-5">
         <ErrorNote message={error} />
         {!rows && !error && <Spinner />}
-        {rows && list.length === 0 && (
+        {tab === "favorites" ? (
+          !favorites ? (
+            <Spinner />
+          ) : favorites.length === 0 ? (
+            <Empty
+              title="Aucun favori"
+              text="Touchez le cœur sur un événement pour le garder ici."
+              action={<Link to="/"><Button>Explorer les événements</Button></Link>}
+            />
+          ) : (
+            favorites.map((ev) => <EventCard key={ev.id} event={ev} />)
+          )
+        ) : null}
+        {tab !== "favorites" && rows && list.length === 0 && (
           <Empty
             title={tab === "upcoming" ? "Aucun billet pour l'instant" : "Aucun événement passé"}
             text="Inscrivez-vous à un événement : votre billet apparaîtra ici."
             action={<Link to="/"><Button>Explorer les événements</Button></Link>}
           />
         )}
-        {list.map((r) => (
-          <Ticket key={r.registration_id} row={r} />
-        ))}
+        {tab !== "favorites" && list.map((r) => <Ticket key={r.registration_id} row={r} />)}
       </div>
     </Page>
   );

@@ -30,7 +30,7 @@ function useAfterLogin() {
   };
 }
 
-function AuthShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
+export function AuthShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
     <Page className="max-w-md">
       <div className="py-6 text-center">
@@ -80,6 +80,7 @@ export function Login() {
         <Field label="Mot de passe">
           <input className={inputClass} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
+        <Link to="/forgot-password" className="-mt-2 self-end text-xs font-semibold text-muted underline">Mot de passe oublié ?</Link>
         <ErrorNote message={error} />
         <Button type="submit" loading={busy === "form"}>Se connecter</Button>
       </form>

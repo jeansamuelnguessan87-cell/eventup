@@ -4,7 +4,15 @@ import { Button, Empty, ErrorNote, Icon, Page, PlacesInfo, Spinner } from "../co
 import { api, fmtLong, fmtTime, type EventItem } from "../lib";
 import { STATUS_LABEL } from "./Organizer";
 
-type Attendee = { id: number; status: "confirmed" | "waitlist"; ticket_code: string; created_at: string; name: string; email: string };
+type Attendee = {
+  id: number;
+  status: "confirmed" | "waitlist";
+  ticket_code: string;
+  created_at: string;
+  checked_in_at: string | null;
+  name: string;
+  email: string;
+};
 
 export default function Attendees() {
   const { id } = useParams();
@@ -46,7 +54,21 @@ export default function Attendees() {
         <PlacesInfo event={ev} />
       </div>
 
-      <h2 className="mb-3 mt-6 text-lg font-black">Inscrits ({confirmed.length})</h2>
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        <Link to={`/organizer/events/${ev.id}/scan`}>
+          <Button className="w-full"><Icon name="scan" className="size-4" />Scanner les billets</Button>
+        </Link>
+        <a href={`/api/events/${ev.id}/attendees.csv`} download>
+          <Button variant="ghost" className="w-full"><Icon name="download" className="size-4" />Export CSV</Button>
+        </a>
+      </div>
+
+      <h2 className="mb-3 mt-6 text-lg font-black">
+        Inscrits ({confirmed.length})
+        {confirmed.length > 0 && (
+          <span className="ml-2 text-sm font-bold text-emerald-400">{confirmed.filter((a) => a.checked_in_at).length} entrés</span>
+        )}
+      </h2>
       {confirmed.length === 0 ? <Empty title="Personne pour l'instant" text="Partagez le lien de l'événement pour lancer les inscriptions." /> : <List rows={confirmed} />}
 
       {waitlist.length > 0 && (
@@ -69,7 +91,11 @@ function List({ rows }: { rows: Attendee[] }) {
             <p className="truncate font-bold">{a.name}</p>
             <p className="truncate text-xs text-muted">{a.email}</p>
           </div>
-          <span className="font-mono text-xs text-muted">{a.ticket_code}</span>
+          {a.checked_in_at ? (
+            <span className="flex items-center gap-1 text-xs font-bold text-emerald-400"><Icon name="check" className="size-4" />Entré {fmtTime(a.checked_in_at)}</span>
+          ) : (
+            <span className="font-mono text-xs text-muted">{a.ticket_code}</span>
+          )}
         </div>
       ))}
     </div>

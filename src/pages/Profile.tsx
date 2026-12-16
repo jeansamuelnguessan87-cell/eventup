@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { useAuth } from "../auth";
-import { Button, ErrorNote, Icon, Page } from "../components/ui";
+import { Button, ErrorNote, Field, Icon, inputClass, Page } from "../components/ui";
 import { api, ROLE_LABEL } from "../lib";
 
 export default function Profile() {
@@ -74,9 +74,137 @@ export default function Profile() {
           </Link>
         ))}
       </div>
+      <AccountSettings />
+
       <Button variant="danger" className="mt-6 w-full" onClick={async () => { await logout(); navigate("/"); }}>
         Se déconnecter
       </Button>
     </Page>
+  );
+}
+
+type Panel = "name" | "password" | "delete" | null;
+
+// Edit name, change password, delete one's own account (GDPR).
+function AccountSettings() {
+  const { user, setUser } = useAuth();
+  const navigate = useNavigate();
+  const [panel, setPanel] = useState<Panel>(null);
+  const [name, setName] = useState(user?.name ?? "");
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  if (!user) return null;
+
+  const open = (p: Panel) => {
+    setPanel(panel === p ? null : p);
+    setError(null);
+    setDone(null);
+    setCurrent("");
+    setNext("");
+  };
+
+  const run = async (e: FormEvent, action: () => Promise<void>) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rows: { key: Exclude<Panel, null>; label: string; icon: "edit" | "shield" | "close"; danger?: boolean }[] = [
+    { key: "name", label: "Modifier mon nom", icon: "edit" },
+    { key: "password", label: "Changer mon mot de passe", icon: "shield" },
+    ...(user.role === "admin" ? [] : [{ key: "delete" as const, label: "Supprimer mon compte", icon: "close" as const, danger: true }]),
+  ];
+
+  return (
+    <div className="mt-4 overflow-hidden rounded-3xl bg-card">
+      <p className="px-5 pt-4 text-xs font-bold uppercase tracking-wider text-muted">Mon compte</p>
+      {rows.map((r) => (
+        <div key={r.key} className="border-b border-line last:border-0">
+          <button
+            onClick={() => open(r.key)}
+            className={`flex w-full items-center gap-3 px-5 py-4 text-left font-semibold hover:bg-raised ${r.danger ? "text-red-400" : ""}`}
+            aria-expanded={panel === r.key}
+          >
+            <Icon name={r.icon} className={`size-5 ${r.danger ? "" : "text-muted"}`} />
+            {r.label}
+          </button>
+          {panel === r.key && (
+            <div className="px-5 pb-5">
+              {r.key === "name" && (
+                <form
+                  className="flex flex-col gap-3"
+                  onSubmit={(e) =>
+                    run(e, async () => {
+                      const res = await api<{ name: string }>("/me", { method: "PUT", body: { name } });
+                      setUser({ ...user, name: res.name });
+                      setDone("Nom mis à jour");
+                    })
+                  }
+                >
+                  <input className={inputClass} required minLength={2} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} aria-label="Nom" />
+                  <Button type="submit" loading={busy}>Enregistrer</Button>
+                </form>
+              )}
+              {r.key === "password" && (
+                <form
+                  className="flex flex-col gap-3"
+                  onSubmit={(e) =>
+                    run(e, async () => {
+                      await api("/me/password", { method: "PUT", body: { current_password: current, new_password: next } });
+                      setCurrent("");
+                      setNext("");
+                      setDone("Mot de passe changé. Vos autres appareils sont déconnectés.");
+                    })
+                  }
+                >
+                  <Field label="Mot de passe actuel">
+                    <input className={inputClass} type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+                  </Field>
+                  <Field label="Nouveau mot de passe" hint="8 caractères minimum">
+                    <input className={inputClass} type="password" autoComplete="new-password" required minLength={8} value={next} onChange={(e) => setNext(e.target.value)} />
+                  </Field>
+                  <Button type="submit" loading={busy}>Changer le mot de passe</Button>
+                </form>
+              )}
+              {r.key === "delete" && (
+                <form
+                  className="flex flex-col gap-3"
+                  onSubmit={(e) =>
+                    run(e, async () => {
+                      if (!confirm("Supprimer définitivement votre compte, vos billets et vos favoris ? C'est irréversible.")) return;
+                      await api("/me", { method: "DELETE", body: { password: current } });
+                      setUser(null);
+                      navigate("/", { replace: true });
+                    })
+                  }
+                >
+                  <p className="text-sm text-muted">
+                    Vos billets, vos favoris et vos données sont effacés définitivement. Vos places libérées passent à la liste d'attente.
+                  </p>
+                  <Field label="Mot de passe pour confirmer">
+                    <input className={inputClass} type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+                  </Field>
+                  <Button type="submit" variant="danger" loading={busy}>Supprimer mon compte</Button>
+                </form>
+              )}
+              <div className="mt-3">
+                <ErrorNote message={error} />
+                {done && <p className="text-sm font-semibold text-emerald-400">{done}</p>}
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
