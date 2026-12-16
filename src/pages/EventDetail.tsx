@@ -125,9 +125,6 @@ export default function EventDetail() {
                 <path d="M12 20.5s-7.5-4.6-9.4-9.3C1.3 7.8 3.4 4.5 6.8 4.5c2 0 3.4 1.1 4.2 2.4h2c.8-1.3 2.2-2.4 4.2-2.4 3.4 0 5.5 3.3 4.2 6.7-1.9 4.7-9.4 9.3-9.4 9.3Z" />
               </svg>
             </button>
-            <a href={`/api/events/${ev.id}/calendar.ics`} download className="flex size-10 items-center justify-center rounded-full bg-black/50 backdrop-blur" aria-label="Ajouter à mon agenda">
-              <Icon name="calendar" />
-            </a>
             <button onClick={share} className="flex size-10 items-center justify-center rounded-full bg-black/50 backdrop-blur" aria-label="Partager">
               <Icon name="share" />
             </button>

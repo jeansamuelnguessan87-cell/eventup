@@ -121,7 +121,7 @@ Avant chaque nouvelle version sur le Play Store, augmenter `versionCode` dans `a
 - Mot de passe oublié (lien par e-mail valable 1 h) ; modification du nom et du mot de passe, suppression de son compte
 - E-mails : billet à l'inscription, liste d'attente, place libérée, et rappel la veille (tâche planifiée Cloudflare, toutes les heures)
 - Scan des billets à l'entrée par l'organisateur (caméra du téléphone ou code tapé à la main), avec liste « entrés »
-- Export des inscrits en CSV (Excel) et ajout d'un événement à son agenda (.ics)
+- Export des inscrits en CSV (Excel)
 - Favoris (cœur sur la fiche, onglet Favoris dans « Mes billets »)
 - Photo de profil ; le QR code du billet ouvre une page avec la photo, le nom, la date et la description (tout organisateur peut y valider l'entrée)
 - Double authentification au choix (Profil) : code à 6 chiffres par e-mail à chaque connexion, 5 essais, renvoi après 60 s
