@@ -67,7 +67,7 @@ function Ticket({ row }: { row: TicketRow }) {
 
   useEffect(() => {
     if (open && !qr) {
-      QRCode.toDataURL(`EVENTUP:${row.id}:${row.ticket_code}`, { width: 480, margin: 1, color: { dark: "#0b0b0f", light: "#ffffff" } }).then(setQr);
+      QRCode.toDataURL(`EVENTUP:${row.id}:${row.ticket_code}`, { width: 480, margin: 1, color: { dark: "#000033", light: "#ffffff" } }).then(setQr);
     }
   }, [open, qr, row]);
 

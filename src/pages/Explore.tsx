@@ -50,7 +50,7 @@ export default function Explore() {
         <Logo className="text-3xl" />
         <Link
           to={user ? "/profile" : "/login"}
-          className="flex size-10 items-center justify-center rounded-full bg-accent text-sm font-black"
+          className="flex size-10 items-center justify-center rounded-full bg-violet text-sm font-black"
           aria-label={user ? "Mon profil" : "Se connecter"}
         >
           {user ? user.name.charAt(0).toUpperCase() : <Icon name="user" />}
@@ -60,7 +60,7 @@ export default function Explore() {
       <h1 className="mt-4 text-[34px] font-black leading-[1.05] tracking-tight">
         {user ? `Salut ${user.name.split(" ")[0]},` : "Ce soir,"}
         <br />
-        <span className="text-muted">on sort où ?</span>
+        <span className="text-brand">on sort où ?</span>
       </h1>
 
       <div className="relative mt-5">
@@ -80,7 +80,7 @@ export default function Explore() {
             key={c.value}
             onClick={() => setCategory(c.value)}
             className={`shrink-0 rounded-full border px-4 py-2 text-sm font-bold transition ${
-              category === c.value ? "border-white bg-white text-ink" : "border-line text-white hover:border-muted"
+              category === c.value ? "border-violet bg-violet text-white" : "border-line text-white hover:border-muted"
             }`}
           >
             {c.plural}
@@ -100,7 +100,7 @@ export default function Explore() {
             <EventImage event={featured} className="aspect-[4/5] w-full transition duration-500 group-hover:scale-[1.03] sm:aspect-[16/9]" />
             <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
             <div className="absolute left-4 top-4 flex items-center gap-2">
-              <span className="rounded-full bg-accent px-3 py-1 text-[11px] font-black uppercase tracking-wider">À la une</span>
+              <span className="rounded-full bg-brand px-3 py-1 text-[11px] font-black uppercase tracking-wider">À la une</span>
               <CategoryPill category={featured.category} />
             </div>
             <div className="absolute inset-x-0 bottom-0 flex flex-col gap-3 p-5">

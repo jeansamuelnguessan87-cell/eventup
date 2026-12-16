@@ -55,7 +55,7 @@ function Chips<K extends string>({ options, value, onChange }: { options: Record
         <button
           key={k}
           onClick={() => onChange(k)}
-          className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${value === k ? "bg-accent text-white" : "bg-card text-muted"}`}
+          className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${value === k ? "bg-violet text-white" : "bg-card text-muted"}`}
         >
           {options[k]}
         </button>

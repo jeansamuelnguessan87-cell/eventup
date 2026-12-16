@@ -17,6 +17,7 @@
     "db:prod-passwords": "node scripts/set-prod-passwords.mjs && wrangler d1 execute eventup-db --remote --file=db/prod-passwords.local.sql"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-sans": "^5.3.1",
     "hono": "^5.0.3",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",

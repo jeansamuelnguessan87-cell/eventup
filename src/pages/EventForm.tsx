@@ -84,7 +84,7 @@ export default function EventForm() {
                 type="button"
                 key={c.value}
                 onClick={() => set("category", c.value)}
-                className={`rounded-full border px-4 py-2 text-sm font-bold ${form.category === c.value ? "border-accent bg-accent text-white" : "border-line text-white"}`}
+                className={`rounded-full border px-4 py-2 text-sm font-bold ${form.category === c.value ? "border-violet bg-violet text-white" : "border-line text-white"}`}
               >
                 {c.label}
               </button>
