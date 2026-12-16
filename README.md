@@ -75,8 +75,8 @@ Les comptes de démo sont déjà confirmés.
 - Mots de passe hachés (PBKDF2-SHA256, 100 000 itérations, sel aléatoire), jamais stockés en clair.
 - Session dans un cookie `HttpOnly`, `Secure`, `SameSite=Lax` ; la base ne garde que l'empreinte SHA-256 du jeton.
 - Droits vérifiés côté API pour chaque route (étudiant, organisateur propriétaire, admin), pas seulement à l'écran.
-- Personne ne peut se donner un rôle : l'inscription crée toujours un étudiant, seul un admin peut nommer un organisateur,
-  et aucun rôle admin ne peut être attribué ou retiré depuis l'app.
+- Personne ne peut se donner un rôle : l'inscription crée toujours un étudiant, seul un admin peut changer un rôle
+  (organisateur ou admin), et un admin ne peut ni modifier ni supprimer son propre compte (il reste donc toujours au moins un admin).
 - Requêtes SQL toujours paramétrées (pas d'injection SQL possible) ; React échappe tout le texte affiché.
 - Anti-force brute : 8 échecs de connexion par compte ou 30 par adresse IP en 15 minutes bloquent la connexion ; 10 créations de compte par IP en 15 minutes au maximum.
 - Adresse e-mail confirmée par un lien à usage unique (seule l'empreinte SHA-256 du jeton est stockée, expiration 24 h).
@@ -91,7 +91,11 @@ Les comptes de démo sont déjà confirmés.
 - Inscription avec gestion des places (impossible de dépasser la capacité, même avec des clics simultanés)
 - Page « Mes billets »
 - Création, modification et annulation d'événements par l'organisateur, avec la liste des inscrits
-- Vue d'ensemble administrateur : tous les événements, toutes les inscriptions, retrait d'un événement
+- Console d'administration (`/admin`) avec recherche et filtres :
+  - utilisateurs : changer le rôle (étudiant, organisateur, admin), valider ou refuser les demandes organisateur,
+    confirmer l'e-mail à la main, supprimer un compte (refusé tant qu'il a des événements en ligne)
+  - événements : voir les inscrits, modifier, retirer, remettre en ligne
+  - inscriptions : toutes les inscriptions, annulation (la liste d'attente avance automatiquement)
 - Validation des organisateurs : tout le monde s'inscrit comme étudiant ; une demande « J'organise » (à l'inscription ou depuis le profil)
   arrive dans l'onglet Utilisateurs de l'admin, qui valide, refuse, ou retire le statut plus tard
 - Confirmation de l'adresse e-mail à la création du compte

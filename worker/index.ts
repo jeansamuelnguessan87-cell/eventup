@@ -520,7 +520,7 @@ app.get("/admin/events", async (c) => {
 app.get("/admin/registrations", async (c) => {
   requireUser(c, "admin");
   const { results } = await c.env.DB.prepare(
-    `SELECT r.id, r.status, r.ticket_code, r.created_at, u.name AS user_name, u.email AS user_email,
+    `SELECT r.id, r.status, r.ticket_code, r.created_at, u.id AS user_id, u.name AS user_name, u.email AS user_email,
             e.id AS event_id, e.title AS event_title, e.starts_at
      FROM registrations r JOIN users u ON u.id = r.user_id JOIN events e ON e.id = r.event_id
      ORDER BY r.created_at DESC LIMIT 500`,
@@ -544,32 +544,73 @@ app.get("/admin/users", async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT u.id, u.name, u.email, u.role, u.created_at, u.email_verified_at IS NOT NULL AS email_verified,
             r.status AS organizer_request, r.created_at AS requested_at,
-            (SELECT COUNT(*) FROM events e WHERE e.organizer_id = u.id AND e.status != 'removed') AS events_count
+            (SELECT COUNT(*) FROM events e WHERE e.organizer_id = u.id AND e.status != 'removed') AS events_count,
+            (SELECT COUNT(*) FROM registrations g WHERE g.user_id = u.id AND g.status != 'cancelled') AS registrations_count
      FROM users u LEFT JOIN organizer_requests r ON r.user_id = u.id
      ORDER BY (r.status = 'pending') DESC, u.created_at DESC`,
   ).all();
   return c.json({ users: results });
 });
 
-// Promote a student to organizer or back. Admin accounts cannot be changed here.
-app.put("/admin/users/:id/role", async (c) => {
+// Change any account's role, admin included. An admin cannot change or delete their own account,
+// so there is always at least one admin left.
+async function adminTarget(c: Ctx) {
   const admin = requireUser(c, "admin");
   const id = idParam(c);
-  const role = (await body(c)).role;
-  if (role !== "student" && role !== "organizer") throw new HttpError(400, "Rôle invalide");
-  const target = await c.env.DB.prepare("SELECT role FROM users WHERE id = ?").bind(id).first<{ role: Role }>();
+  if (id === admin.id) throw new HttpError(403, "Impossible de modifier votre propre compte");
+  const target = await c.env.DB.prepare("SELECT id, name, role FROM users WHERE id = ?").bind(id)
+    .first<{ id: number; name: string; role: Role }>();
   if (!target) throw new HttpError(404, "Utilisateur introuvable");
-  if (target.role === "admin" || id === admin.id) throw new HttpError(403, "Impossible de modifier un administrateur");
+  return target;
+}
+
+app.put("/admin/users/:id/role", async (c) => {
+  const target = await adminTarget(c);
+  const role = (await body(c)).role;
+  if (role !== "student" && role !== "organizer" && role !== "admin") throw new HttpError(400, "Rôle invalide");
   const now = new Date().toISOString();
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE users SET role = ? WHERE id = ?").bind(role, id),
+    c.env.DB.prepare("UPDATE users SET role = ? WHERE id = ?").bind(role, target.id),
     role === "organizer"
       ? c.env.DB.prepare(
           `INSERT INTO organizer_requests (user_id, status, decided_at) VALUES (?1, 'approved', ?2)
            ON CONFLICT (user_id) DO UPDATE SET status = 'approved', decided_at = ?2`,
-        ).bind(id, now)
-      : c.env.DB.prepare("DELETE FROM organizer_requests WHERE user_id = ?").bind(id),
+        ).bind(target.id, now)
+      : c.env.DB.prepare("DELETE FROM organizer_requests WHERE user_id = ?").bind(target.id),
   ]);
+  return c.json({ ok: true });
+});
+
+// Deletes an account with its sessions, registrations and its cancelled or removed events.
+// Refused while the user still has events online: remove them first.
+app.delete("/admin/users/:id", async (c) => {
+  const target = await adminTarget(c);
+  const live = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE organizer_id = ? AND status = 'published'")
+    .bind(target.id).first<{ n: number }>();
+  if (live && live.n > 0) {
+    throw new HttpError(409, `${target.name} a encore ${live.n} événement${live.n > 1 ? "s" : ""} en ligne : retirez-les d'abord`);
+  }
+  const { results: regs } = await c.env.DB.prepare("SELECT event_id FROM registrations WHERE user_id = ? AND status = 'confirmed'")
+    .bind(target.id).all<{ event_id: number }>();
+  const db = c.env.DB;
+  await db.batch([
+    db.prepare("DELETE FROM registrations WHERE event_id IN (SELECT id FROM events WHERE organizer_id = ?)").bind(target.id),
+    db.prepare("DELETE FROM events WHERE organizer_id = ?").bind(target.id),
+    db.prepare("DELETE FROM registrations WHERE user_id = ?").bind(target.id),
+    db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(target.id),
+    db.prepare("DELETE FROM email_tokens WHERE user_id = ?").bind(target.id),
+    db.prepare("DELETE FROM organizer_requests WHERE user_id = ?").bind(target.id),
+    db.prepare("DELETE FROM users WHERE id = ?").bind(target.id),
+  ]);
+  // Their freed places go to the waitlist.
+  for (const r of regs) await promoteWaitlist(c, r.event_id);
+  return c.json({ ok: true });
+});
+
+app.post("/admin/users/:id/verify-email", async (c) => {
+  requireUser(c, "admin");
+  await c.env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ? AND email_verified_at IS NULL")
+    .bind(new Date().toISOString(), idParam(c)).run();
   return c.json({ ok: true });
 });
 
@@ -585,6 +626,22 @@ app.delete("/admin/events/:id", async (c) => {
   requireUser(c, "admin");
   const id = idParam(c);
   await c.env.DB.prepare("UPDATE events SET status = 'removed' WHERE id = ?").bind(id).run();
+  return c.json({ ok: true });
+});
+
+// Puts a removed or cancelled event back online.
+app.post("/admin/events/:id/restore", async (c) => {
+  requireUser(c, "admin");
+  await c.env.DB.prepare("UPDATE events SET status = 'published' WHERE id = ? AND status != 'published'").bind(idParam(c)).run();
+  return c.json({ ok: true });
+});
+
+app.delete("/admin/registrations/:id", async (c) => {
+  requireUser(c, "admin");
+  const reg = await c.env.DB.prepare("SELECT event_id FROM registrations WHERE id = ?").bind(idParam(c)).first<{ event_id: number }>();
+  if (!reg) throw new HttpError(404, "Inscription introuvable");
+  await c.env.DB.prepare("UPDATE registrations SET status = 'cancelled' WHERE id = ?").bind(idParam(c)).run();
+  await promoteWaitlist(c, reg.event_id);
   return c.json({ ok: true });
 });
 
