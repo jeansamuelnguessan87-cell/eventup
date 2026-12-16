@@ -40,5 +40,14 @@ body {
   background-clip: text;
   color: transparent;
 }
-.pb-safe { padding-bottom: calc(env(safe-area-inset-bottom) + 0.5rem); }
+/* Ticket punch holes cut out for real (transparent), so any page background shows through. */
+.ticket-top {
+  mask: radial-gradient(circle at 0 100%, transparent 12px, #000 12.5px) left / 51% 100% no-repeat,
+        radial-gradient(circle at 100% 100%, transparent 12px, #000 12.5px) right / 51% 100% no-repeat;
+}
+.ticket-bottom {
+  mask: radial-gradient(circle at 0 0, transparent 12px, #000 12.5px) left / 51% 100% no-repeat,
+        radial-gradient(circle at 100% 0, transparent 12px, #000 12.5px) right / 51% 100% no-repeat;
+}
+.pb-safe { padding-bottom: max(calc(env(safe-area-inset-bottom) + 0.25rem), 0.75rem); }
 input, select, textarea { color-scheme: dark; }
