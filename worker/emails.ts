@@ -60,9 +60,11 @@ export function queueMail(env: MailEnv, waitUntil: (p: Promise<unknown>) => void
     return;
   }
   const { text, html } = render(content);
+  const message = { to, subject: content.subject, text, html };
+  // Gmail sometimes drops a connection: try a second time before giving up.
   waitUntil(
-    sendMail(cfg, { to, subject: content.subject, text, html }).catch((err) =>
-      console.error(`mail "${content.subject}" failed:`, err instanceof Error ? err.message : err),
-    ),
+    sendMail(cfg, message)
+      .catch(() => new Promise((r) => setTimeout(r, 3000)).then(() => sendMail(cfg, message)))
+      .catch((err) => console.error(`mail "${content.subject}" failed:`, err instanceof Error ? err.message : err)),
   );
 }

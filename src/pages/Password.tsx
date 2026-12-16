@@ -4,6 +4,7 @@ import { api } from "../lib";
 import { useAuth } from "../auth";
 import { Button, ErrorNote, Field, Icon, inputClass } from "../components/ui";
 import { AuthShell } from "./Auth";
+import { ResendMail } from "../components/ResendMail";
 
 export function ForgotPassword() {
   const [email, setEmail] = useState("");
@@ -34,8 +35,9 @@ export function ForgotPassword() {
           </div>
           <p className="font-bold">Vérifiez votre boîte mail</p>
           <p className="mt-1 text-sm text-muted">
-            Si un compte existe pour <strong className="break-all text-white">{email}</strong>, un lien valable 1 heure vient d'être envoyé. Pensez aux spams.
+            Si un compte existe pour <strong className="break-all text-white">{email}</strong>, un lien valable 1 heure vient d'être envoyé.
           </p>
+          <ResendMail justSent onResend={() => api("/auth/forgot-password", { method: "POST", body: { email } })} />
         </div>
       ) : (
         <form onSubmit={submit} className="flex flex-col gap-4">
