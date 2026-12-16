@@ -4,6 +4,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { bodyLimit } from "hono/body-limit";
 import { hashPassword, verifyPassword, newToken, sha256, newTicketCode } from "./auth";
 import { queueMail, fmtWhen } from "./emails";
+import { isPushEndpoint, sendPush, vapidPublicKey } from "./push";
 
 type Role = "student" | "organizer" | "admin";
 type User = { id: number; name: string; email: string; role: Role; email_verified: boolean; avatar_url: string | null; two_factor: boolean };
@@ -14,6 +15,8 @@ type Bindings = {
   SMTP_PASS?: string;
   // Public address of the site, for links in e-mails sent by the cron (no request to read it from).
   APP_URL?: string;
+  // Push notifications (secret): VAPID private key as a JSON Web Key, see scripts/vapid-key.mjs.
+  VAPID_PRIVATE_KEY?: string;
 };
 type AppEnv = { Bindings: Bindings; Variables: { user: User | null } };
 type Ctx = Context<AppEnv>;
@@ -603,6 +606,8 @@ async function deleteAccount(c: Ctx, target: { id: number; name: string }) {
     db.prepare("DELETE FROM email_tokens WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM login_challenges WHERE user_id = ?").bind(target.id),
+    db.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(target.id),
+    db.prepare("DELETE FROM notifications WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM organizer_requests WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM images WHERE id = (SELECT CAST(substr(avatar_url, 13) AS INTEGER) FROM users WHERE id = ? AND avatar_url LIKE '/api/images/%')").bind(target.id),
     db.prepare("UPDATE images SET uploaded_by = NULL WHERE uploaded_by = ?").bind(target.id),
@@ -829,8 +834,8 @@ function ticketCode(raw: unknown): string {
   return code;
 }
 
-type TicketRow = { id: number; event_id: number; status: string; checked_in_at: string | null; name: string; avatar_url: string | null };
-const TICKET_SELECT = `SELECT r.id, r.event_id, r.status, r.checked_in_at, u.name, u.avatar_url
+type TicketRow = { id: number; event_id: number; user_id: number; status: string; checked_in_at: string | null; name: string; email: string; avatar_url: string | null };
+const TICKET_SELECT = `SELECT r.id, r.event_id, r.user_id, r.status, r.checked_in_at, u.name, u.email, u.avatar_url
   FROM registrations r JOIN users u ON u.id = r.user_id WHERE r.ticket_code = ?`;
 
 // Scans a ticket at the entrance. Any organizer can do it (club members help at the door), not only the event's owner.
@@ -847,6 +852,7 @@ app.post("/events/:id/checkin", async (c) => {
   if (reg.checked_in_at) return c.json({ result: "already", ...holder, checked_in_at: reg.checked_in_at });
   const now = new Date().toISOString();
   await c.env.DB.prepare("UPDATE registrations SET checked_in_at = ? WHERE id = ?").bind(now, reg.id).run();
+  await tellCheckedIn(c, reg, ev, now);
   return c.json({ result: "ok", ...holder, checked_in_at: now });
 });
 
@@ -868,6 +874,86 @@ app.get("/tickets/:code", async (c) => {
     },
     can_check_in: ["organizer", "admin"].includes(c.get("user")?.role ?? ""),
   });
+});
+
+// The ticket holder learns their ticket was scanned: e-mail + phone notification
+// (also a safeguard: if someone else used their ticket, they find out at once).
+async function tellCheckedIn(c: Ctx, reg: TicketRow, ev: EventRow, at: string) {
+  const time = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" }).format(new Date(at));
+  const title = String(ev.title);
+  mail(c, reg.email, {
+    subject: `Billet validé : ${title}`,
+    greeting: `Salut ${reg.name.split(" ")[0]},`,
+    lines: [`Ton billet vient d'être scanné à l'entrée à ${time}. Bon événement !`],
+    details: [["Événement", title], ["Entrée", time]],
+    button: { label: "Voir mon billet", url: `${origin(c)}/tickets` },
+    footer: "Si ce n'est pas toi qui es entré, préviens l'organisateur de l'événement.",
+  });
+  await notify(c.env, (p) => c.executionCtx.waitUntil(p), reg.user_id, {
+    title: "Billet validé ✓",
+    body: `${title} : entrée enregistrée à ${time}. Bon événement !`,
+    url: "/tickets",
+  });
+}
+
+// ---------- notifications ----------
+
+// Stores the message, then wakes every phone / browser of the user that accepted notifications.
+async function notify(env: Bindings, waitUntil: (p: Promise<unknown>) => void, userId: number, n: { title: string; body: string; url: string }) {
+  await env.DB.prepare("INSERT INTO notifications (user_id, title, body, url) VALUES (?, ?, ?, ?)").bind(userId, n.title, n.body, n.url).run();
+  if (!env.VAPID_PRIVATE_KEY) return;
+  const { results } = await env.DB.prepare("SELECT endpoint FROM push_subscriptions WHERE user_id = ?").bind(userId).all<{ endpoint: string }>();
+  for (const { endpoint } of results) {
+    waitUntil(
+      sendPush(env, endpoint)
+        .then((status) => {
+          if (status === 404 || status === 410) return env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(endpoint).run();
+          if (status >= 400) console.error(`push ${status} for user ${userId}`);
+        })
+        .catch((err) => console.error("push failed:", err instanceof Error ? err.message : err)),
+    );
+  }
+}
+
+app.get("/push/key", async (c) => {
+  const key = await vapidPublicKey(c.env);
+  if (!key) throw new HttpError(404, "Notifications non configurées");
+  return c.json({ key });
+});
+
+app.post("/push/subscribe", async (c) => {
+  const user = requireUser(c);
+  const endpoint = (await body(c)).endpoint;
+  if (!isPushEndpoint(endpoint)) throw new HttpError(400, "Abonnement aux notifications invalide");
+  await c.env.DB.batch([
+    // One device belongs to whoever is signed in on it now.
+    c.env.DB.prepare("INSERT INTO push_subscriptions (endpoint, user_id) VALUES (?, ?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id")
+      .bind(endpoint, user.id),
+    c.env.DB.prepare(
+      `DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint NOT IN
+         (SELECT endpoint FROM push_subscriptions WHERE user_id = ? ORDER BY created_at DESC LIMIT 10)`,
+    ).bind(user.id, user.id),
+  ]);
+  return c.json({ ok: true });
+});
+
+app.delete("/push/subscribe", async (c) => {
+  const user = requireUser(c);
+  const endpoint = (await body(c)).endpoint;
+  await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").bind(String(endpoint ?? ""), user.id).run();
+  return c.json({ ok: true });
+});
+
+// Called by the service worker when a push arrives: the user's messages of the last 10 minutes.
+// Each phone shows them with their id as tag, so one already on screen is replaced, not repeated.
+app.get("/me/notifications/pending", async (c) => {
+  const user = requireUser(c);
+  const since = new Date(Date.now() - 10 * 60_000).toISOString();
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, title, body, url FROM notifications WHERE user_id = ? AND created_at > ? ORDER BY id DESC LIMIT 3",
+  ).bind(user.id, since).all();
+  c.header("Cache-Control", "no-store");
+  return c.json({ notifications: results });
 });
 
 // ---------- favorites & calendar ----------
@@ -1117,5 +1203,6 @@ export default {
   fetch: app.fetch,
   scheduled(_event, env, ctx) {
     ctx.waitUntil(sendReminders(env, (p) => ctx.waitUntil(p)));
+    ctx.waitUntil(env.DB.prepare("DELETE FROM notifications WHERE created_at < ?").bind(new Date(Date.now() - 7 * 86_400_000).toISOString()).run());
   },
 } satisfies ExportedHandler<Bindings>;

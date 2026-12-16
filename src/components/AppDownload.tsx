@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 
 const APK_URL = "/downloads/EventUp.apk";
-const APK_INFO = "Version 1.0.3 · 0,9 Mo · Android 7 et plus";
+const APK_INFO = "Version 1.0.4 · 0,9 Mo · Android 7 et plus";
 
 type Platform = "android" | "ios" | "desktop";
 
