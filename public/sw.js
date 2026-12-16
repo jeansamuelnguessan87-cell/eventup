@@ -1,6 +1,6 @@
 // Minimal service worker: makes EventUp installable and keeps the app shell available offline.
 // API calls always go to the network (live places and registrations).
-const CACHE = "eventup-v2";
+const CACHE = "eventup-v3";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon-192.png"])));
@@ -54,6 +54,9 @@ self.addEventListener("push", (event) => {
       await Promise.all(
         list.map((n) => self.registration.showNotification(n.title, { body: n.body, icon: "/icon-192.png", tag: `eventup-${n.id}`, data: { url: n.url } })),
       );
+      // Open pages refresh what they show (new question, answer, ticket...) right away.
+      const windows = await self.clients.matchAll({ type: "window" });
+      for (const w of windows) w.postMessage({ type: "eventup-push" });
     })(),
   );
 });

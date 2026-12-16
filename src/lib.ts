@@ -17,6 +17,7 @@ export type EventItem = {
   title: string;
   description: string;
   starts_at: string;
+  ends_at: string | null;
   location: string;
   category: Category;
   image_url: string;

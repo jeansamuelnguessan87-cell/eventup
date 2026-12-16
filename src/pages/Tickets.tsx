@@ -1,15 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import QRCode from "qrcode";
 import { useAuth } from "../auth";
 import { NotifyCard } from "../components/NotifyCard";
-import { Avatar, Empty, ErrorNote, EventCard, EventImage, Icon, Page, Spinner, Button } from "../components/ui";
+import { Avatar, Empty, ErrorNote, EventCard, EventImage, Icon, Page, Spinner, Button, inputClass } from "../components/ui";
 import { api, fmtLong, fmtTime, type Category, type EventItem } from "../lib";
 
 type TicketRow = {
   registration_id: number;
   registration_status: "confirmed" | "waitlist";
   ticket_code: string;
+  checked_in_at: string | null;
   id: number;
   title: string;
   starts_at: string;
@@ -26,10 +27,13 @@ export default function Tickets() {
   const [tab, setTab] = useState<"upcoming" | "past" | "favorites">("upcoming");
   const [favorites, setFavorites] = useState<EventItem[] | null>(null);
 
-  useEffect(() => {
+  const loadTickets = () =>
     api<{ registrations: TicketRow[] }>("/me/registrations")
       .then((r) => setRows(r.registrations))
       .catch((e) => setError(e.message));
+
+  useEffect(() => {
+    loadTickets();
     api<{ events: EventItem[] }>("/me/favorites")
       .then((r) => setFavorites(r.events))
       .catch(() => setFavorites([]));
@@ -72,13 +76,13 @@ export default function Tickets() {
             action={<Link to="/"><Button>Explorer les événements</Button></Link>}
           />
         )}
-        {tab !== "favorites" && list.map((r) => <Ticket key={r.registration_id} row={r} />)}
+        {tab !== "favorites" && list.map((r) => <Ticket key={r.registration_id} row={r} onGiven={loadTickets} />)}
       </div>
     </Page>
   );
 }
 
-function Ticket({ row }: { row: TicketRow }) {
+function Ticket({ row, onGiven }: { row: TicketRow; onGiven: () => void }) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [qr, setQr] = useState<string | null>(null);
@@ -128,9 +132,52 @@ function Ticket({ row }: { row: TicketRow }) {
           )}
           {qr ? <img src={qr} alt={`QR code du billet ${row.ticket_code}`} className="size-56 rounded-2xl" /> : <Spinner />}
           <p className="text-xs text-muted">À présenter à l'entrée</p>
+          {!row.checked_in_at && Date.parse(row.starts_at) > Date.now() && <GiveTicket row={row} onGiven={onGiven} />}
         </div>
       )}
       </div>
     </div>
+  );
+}
+
+// Give the ticket to a friend (EventUp account needed) instead of cancelling it.
+function GiveTicket({ row, onGiven }: { row: TicketRow; onGiven: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const give = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!confirm(`Céder ton billet pour « ${row.title} » à ${email} ? Ton QR code ne marchera plus.`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ to: string }>(`/events/${row.id}/register/transfer`, { method: "POST", body: { email } });
+      alert(`Billet cédé à ${r.to} : il ou elle l'a reçu dans l'app et par e-mail.`);
+      onGiven();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <button onClick={() => setOpen(true)} className="mt-3 text-sm font-bold text-accent">
+        Tu ne peux plus venir ? Céder mon billet à un ami
+      </button>
+    );
+  }
+  return (
+    <form onSubmit={give} className="mt-3 flex w-full flex-col gap-2">
+      <p className="text-sm font-bold">Céder mon billet</p>
+      <input className={inputClass} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail EventUp de ton ami" autoFocus />
+      {error && <p className="text-sm text-red-400">{error}</p>}
+      <div className="flex gap-2">
+        <Button type="submit" loading={busy} className="px-4 py-2">Céder</Button>
+        <Button type="button" variant="ghost" className="px-4 py-2" onClick={() => setOpen(false)}>Annuler</Button>
+      </div>
+    </form>
   );
 }

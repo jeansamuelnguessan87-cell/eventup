@@ -1,0 +1,30 @@
+# On every pull request and push to main: typecheck, build, then API tests on a local server
+# with the demo data (local D1 database, no Cloudflare account needed).
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Typecheck and build
+        run: npm run build
+      - name: Local database with demo data
+        run: npm run db:local
+      - name: Start the app
+        run: |
+          npx vite --port 5173 --strictPort > dev.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:5173/api/events > /dev/null && exit 0; sleep 2; done
+          cat dev.log; exit 1
+      - name: API tests
+        run: npm test

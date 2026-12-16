@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useAuth } from "../auth";
 import { Questions } from "../components/Questions";
+import { Reviews } from "../components/Reviews";
 import { Button, CategoryPill, ErrorNote, EventImage, Icon, PlacesInfo, Spinner, Empty, Page } from "../components/ui";
 import { api, fmtLong, fmtTime, placesLeft, type EventItem, type Registration } from "../lib";
 
@@ -146,7 +147,7 @@ export default function EventDetail() {
         )}
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <InfoRow icon="calendar" title={fmtLong(ev.starts_at)} sub={`À partir de ${fmtTime(ev.starts_at)}`} />
+          <InfoRow icon="calendar" title={fmtLong(ev.starts_at)} sub={ev.ends_at ? `De ${fmtTime(ev.starts_at)} à ${fmtTime(ev.ends_at)}` : `À partir de ${fmtTime(ev.starts_at)}`} />
           <InfoRow icon="pin" title={ev.location} sub={`Organisé par ${ev.organizer_name}`} />
         </div>
 
@@ -161,6 +162,8 @@ export default function EventDetail() {
             <p className="whitespace-pre-line leading-relaxed text-white/90">{ev.description}</p>
           </section>
         )}
+
+        <Reviews eventId={ev.id} organizer={ev.organizer_name} />
 
         <Questions eventId={ev.id} organizer={ev.organizer_name} open={ev.status === "published"} />
 

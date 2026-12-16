@@ -23,7 +23,7 @@ export function AttendanceStats({ eventId }: { eventId: number }) {
   useEffect(() => {
     const load = () => api<Stats>(`/events/${eventId}/stats`).then(setS, () => {});
     load();
-    const t = setInterval(load, 20_000); // live during the event
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 10_000); // live during the event
     return () => clearInterval(t);
   }, [eventId]);
 
