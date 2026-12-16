@@ -2,6 +2,7 @@
 DELETE FROM registrations;
 DELETE FROM sessions;
 DELETE FROM email_tokens;
+DELETE FROM event_questions;
 DELETE FROM notifications;
 DELETE FROM push_subscriptions;
 DELETE FROM login_challenges;

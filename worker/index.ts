@@ -149,10 +149,10 @@ async function promoteWaitlist(c: Ctx, eventId: number) {
   const db = c.env.DB;
   for (let i = 0; i < 100; i++) {
     const next = await db.prepare(
-      `SELECT r.id, r.ticket_code, u.name, u.email, e.title, e.starts_at, e.location
+      `SELECT r.id, r.user_id, r.ticket_code, u.name, u.email, e.title, e.starts_at, e.location
        FROM registrations r JOIN users u ON u.id = r.user_id JOIN events e ON e.id = r.event_id
        WHERE r.event_id = ? AND r.status = 'waitlist' ORDER BY r.created_at, r.id LIMIT 1`,
-    ).bind(eventId).first<{ id: number; ticket_code: string; name: string; email: string; title: string; starts_at: string; location: string }>();
+    ).bind(eventId).first<{ id: number; user_id: number; ticket_code: string; name: string; email: string; title: string; starts_at: string; location: string }>();
     if (!next) return;
     const res = await db.prepare(
       `UPDATE registrations SET status = 'confirmed'
@@ -162,6 +162,11 @@ async function promoteWaitlist(c: Ctx, eventId: number) {
     ).bind(eventId, next.id).run();
     if (!res.meta.changes) return;
     sendTicketMail(c, next, "promoted");
+    await notify(c.env, (p) => c.executionCtx.waitUntil(p), next.user_id, {
+      title: "Une place s'est libérée 🎉",
+      body: `Tu passes de la liste d'attente aux inscrits : ${next.title}. Ton billet est prêt.`,
+      url: "/tickets",
+    });
   }
 }
 
@@ -608,6 +613,7 @@ async function deleteAccount(c: Ctx, target: { id: number; name: string }) {
     db.prepare("DELETE FROM login_challenges WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM notifications WHERE user_id = ?").bind(target.id),
+    db.prepare("DELETE FROM event_questions WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM organizer_requests WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM images WHERE id = (SELECT CAST(substr(avatar_url, 13) AS INTEGER) FROM users WHERE id = ? AND avatar_url LIKE '/api/images/%')").bind(target.id),
     db.prepare("UPDATE images SET uploaded_by = NULL WHERE uploaded_by = ?").bind(target.id),
@@ -956,6 +962,139 @@ app.get("/me/notifications/pending", async (c) => {
   return c.json({ notifications: results });
 });
 
+// ---------- attendance stats (event organizer) ----------
+
+const parisTime = (iso: string) => new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" }).format(new Date(iso));
+
+app.get("/events/:id/stats", async (c) => {
+  const user = requireUser(c, "organizer", "admin");
+  const ev = await getEvent(c, idParam(c));
+  if (!canManage(user, ev)) throw new HttpError(403, "Accès refusé");
+  const { results } = await c.env.DB.prepare(
+    `SELECT r.status, r.checked_in_at, u.name, u.avatar_url FROM registrations r JOIN users u ON u.id = r.user_id
+     WHERE r.event_id = ? AND r.status != 'cancelled' ORDER BY u.name`,
+  ).bind(ev.id).all<{ status: string; checked_in_at: string | null; name: string; avatar_url: string | null }>();
+  const confirmed = results.filter((r) => r.status === "confirmed");
+  const entered = confirmed.filter((r) => r.checked_in_at);
+  // Arrivals per quarter of an hour, Paris time.
+  const buckets = new Map<number, number>();
+  for (const r of entered) {
+    const t = Date.parse(r.checked_in_at!);
+    const q = t - (t % (15 * 60_000));
+    buckets.set(q, (buckets.get(q) ?? 0) + 1);
+  }
+  const arrivals = [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([t, count]) => ({ at: new Date(t).toISOString(), label: parisTime(new Date(t).toISOString()), count }));
+  const peak = arrivals.reduce<(typeof arrivals)[number] | null>((best, a) => (!best || a.count > best.count ? a : best), null);
+  return c.json({
+    confirmed: confirmed.length,
+    entered: entered.length,
+    waitlist: results.length - confirmed.length,
+    capacity: ev.capacity,
+    rate: confirmed.length ? Math.round((entered.length / confirmed.length) * 100) : 0,
+    started: Date.parse(String(ev.starts_at)) <= Date.now(),
+    first_entry: entered.length ? parisTime(entered.map((r) => r.checked_in_at!).sort()[0]) : null,
+    peak,
+    arrivals,
+    absents: confirmed.filter((r) => !r.checked_in_at).map((r) => ({ name: r.name, avatar_url: r.avatar_url })),
+  });
+});
+
+// ---------- public questions under an event ----------
+
+const MAX_QUESTIONS_PER_USER = 10; // per 15 minutes
+
+app.get("/events/:id/questions", async (c) => {
+  const ev = await getEvent(c, idParam(c));
+  const user = me(c);
+  const { results } = await c.env.DB.prepare(
+    `SELECT q.id, q.user_id, q.body, q.answer, q.answered_at, q.created_at, u.name, u.avatar_url, a.name AS answered_by
+     FROM event_questions q JOIN users u ON u.id = q.user_id LEFT JOIN users a ON a.id = q.answered_by
+     WHERE q.event_id = ? ORDER BY q.created_at`,
+  ).bind(ev.id).all<{ id: number; user_id: number; body: string; answer: string | null; answered_at: string | null; created_at: string; name: string; avatar_url: string | null; answered_by: string | null }>();
+  const manage = canManage(user, ev);
+  return c.json({
+    can_answer: manage,
+    questions: results.map(({ user_id, ...q }) => ({ ...q, mine: user?.id === user_id, can_delete: manage || user?.id === user_id })),
+  });
+});
+
+app.post("/events/:id/questions", async (c) => {
+  const user = requireUser(c);
+  requireVerified(user);
+  const ev = await getEvent(c, idParam(c));
+  if (ev.status !== "published") throw new HttpError(409, "Cet événement n'accepte plus de questions");
+  const text = str((await body(c)).body, "question", 2, 500);
+  const key = `question:${user.id}`;
+  if ((await countAttempts(c, key)) >= MAX_QUESTIONS_PER_USER) throw new HttpError(429, "Trop de questions, réessayez dans 15 minutes");
+  await recordAttempts(c, key);
+  const res = await c.env.DB.prepare("INSERT INTO event_questions (event_id, user_id, body) VALUES (?, ?, ?)").bind(ev.id, user.id, text).run();
+  if (user.id !== ev.organizer_id) {
+    await notify(c.env, (p) => c.executionCtx.waitUntil(p), ev.organizer_id, {
+      title: `Nouvelle question : ${ev.title}`,
+      body: `${user.name.split(" ")[0]} : ${text.length > 120 ? `${text.slice(0, 117)}…` : text}`,
+      url: `/events/${ev.id}#questions`,
+    });
+  }
+  return c.json({ id: res.meta.last_row_id }, 201);
+});
+
+async function getQuestion(c: Ctx, eventId: number) {
+  const q = await c.env.DB.prepare(
+    "SELECT q.id, q.user_id, q.body, u.name, u.email FROM event_questions q JOIN users u ON u.id = q.user_id WHERE q.id = ? AND q.event_id = ?",
+  ).bind(Number(c.req.param("qid")), eventId).first<{ id: number; user_id: number; body: string; name: string; email: string }>();
+  if (!q) throw new HttpError(404, "Question introuvable");
+  return q;
+}
+
+// The event's organizer (or an admin) answers; the person who asked is told by notification and e-mail.
+app.put("/events/:id/questions/:qid/answer", async (c) => {
+  const user = requireUser(c, "organizer", "admin");
+  const ev = await getEvent(c, idParam(c));
+  if (!canManage(user, ev)) throw new HttpError(403, "Seul l'organisateur de l'événement peut répondre");
+  const q = await getQuestion(c, ev.id);
+  const answer = str((await body(c)).answer, "réponse", 1, 1000);
+  await c.env.DB.prepare("UPDATE event_questions SET answer = ?, answered_by = ?, answered_at = ? WHERE id = ?")
+    .bind(answer, user.id, new Date().toISOString(), q.id).run();
+  if (q.user_id !== user.id) {
+    const url = `/events/${ev.id}#questions`;
+    await notify(c.env, (p) => c.executionCtx.waitUntil(p), q.user_id, {
+      title: `Réponse à ta question 💬`,
+      body: `${ev.title} : ${answer.length > 120 ? `${answer.slice(0, 117)}…` : answer}`,
+      url,
+    });
+    mail(c, q.email, {
+      subject: `Réponse à ta question : ${ev.title}`,
+      greeting: `Salut ${q.name.split(" ")[0]},`,
+      lines: [`L'organisateur de « ${ev.title} » a répondu à ta question.`],
+      details: [["Ta question", q.body], ["Réponse", answer]],
+      button: { label: "Voir l'événement", url: `${origin(c)}${url}` },
+    });
+  }
+  return c.json({ ok: true });
+});
+
+app.delete("/events/:id/questions/:qid", async (c) => {
+  const user = requireUser(c);
+  const ev = await getEvent(c, idParam(c));
+  const q = await getQuestion(c, ev.id);
+  if (q.user_id !== user.id && !canManage(user, ev)) throw new HttpError(403, "Accès refusé");
+  await c.env.DB.prepare("DELETE FROM event_questions WHERE id = ?").bind(q.id).run();
+  return c.json({ ok: true });
+});
+
+// ---------- calendar ----------
+
+// Events between two dates (calendar views: day, week, month, year). Cancelled ones are kept, shown struck through.
+app.get("/calendar", async (c) => {
+  const from = Date.parse(c.req.query("from") ?? "");
+  const to = Date.parse(c.req.query("to") ?? "");
+  if (!from || !to || to <= from || to - from > 400 * 86_400_000) throw new HttpError(400, "Période invalide");
+  const { results } = await c.env.DB.prepare(
+    `${EVENT_SELECT} WHERE e.status IN ('published', 'cancelled') AND e.starts_at >= ? AND e.starts_at < ? ORDER BY e.starts_at LIMIT 500`,
+  ).bind(new Date(from).toISOString(), new Date(to).toISOString()).all();
+  return c.json({ events: results });
+});
+
 // ---------- favorites & calendar ----------
 
 app.post("/events/:id/favorite", async (c) => {
@@ -1074,11 +1213,27 @@ app.get("/admin/stats", async (c) => {
   requireUser(c, "admin");
   const row = await c.env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM users) AS users,
+            (SELECT COUNT(*) FROM users WHERE role = 'organizer') AS organizers,
             (SELECT COUNT(*) FROM organizer_requests WHERE status = 'pending') AS pending_organizers,
             (SELECT COUNT(*) FROM events WHERE status = 'published') AS published_events,
-            (SELECT COUNT(*) FROM registrations WHERE status = 'confirmed') AS confirmed_registrations`,
+            (SELECT COUNT(*) FROM registrations WHERE status = 'confirmed') AS confirmed_registrations,
+            (SELECT COUNT(*) FROM registrations WHERE checked_in_at IS NOT NULL) AS checked_in,
+            (SELECT COUNT(*) FROM event_questions) AS questions`,
   ).first();
-  return c.json({ stats: row });
+  // New users, events and registrations per week (Monday to Sunday), last 8 weeks.
+  const monday = new Date();
+  monday.setUTCHours(0, 0, 0, 0);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const starts = Array.from({ length: 8 }, (_, i) => monday.getTime() - (7 - i) * 7 * 86_400_000);
+  const since = new Date(starts[0]).toISOString();
+  const series = async (table: string) => {
+    const { results } = await c.env.DB.prepare(`SELECT created_at FROM ${table} WHERE created_at >= ?`).bind(since).all<{ created_at: string }>();
+    const counts = starts.map(() => 0);
+    for (const r of results) counts[Math.min(7, Math.floor((Date.parse(r.created_at) - starts[0]) / (7 * 86_400_000)))]++;
+    return counts;
+  };
+  const [users, events, registrations] = await Promise.all([series("users"), series("events"), series("registrations")]);
+  return c.json({ stats: row, weeks: starts.map((t) => new Date(t).toISOString()), series: { users, events, registrations } });
 });
 
 app.get("/admin/users", async (c) => {
@@ -1173,15 +1328,15 @@ app.notFound((c) => c.json({ error: "Route inconnue" }, 404));
 // ---------- day-before reminders (cron, every hour) ----------
 
 async function sendReminders(env: Bindings, waitUntil: (p: Promise<unknown>) => void) {
-  if (!env.SMTP_USER || !env.SMTP_PASS) return; // nothing would be sent: keep them for later
+  if (!(env.SMTP_USER && env.SMTP_PASS) && !env.VAPID_PRIVATE_KEY) return; // nothing would be sent: keep them for later
   const now = Date.now();
   const { results } = await env.DB.prepare(
-    `SELECT r.id, r.ticket_code, u.name, u.email, e.title, e.starts_at, e.location
+    `SELECT r.id, r.user_id, r.ticket_code, u.name, u.email, e.title, e.starts_at, e.location
      FROM registrations r JOIN users u ON u.id = r.user_id JOIN events e ON e.id = r.event_id
      WHERE r.status = 'confirmed' AND r.reminded_at IS NULL AND e.status = 'published'
        AND e.starts_at BETWEEN ? AND ? LIMIT 50`,
   ).bind(new Date(now + 20 * 3_600_000).toISOString(), new Date(now + 28 * 3_600_000).toISOString())
-    .all<TicketInfo & { id: number }>();
+    .all<TicketInfo & { id: number; user_id: number }>();
   if (!results.length) return;
   const site = env.APP_URL ?? "https://eventup.albion-profit-scanner.workers.dev";
   for (const r of results) {
@@ -1192,6 +1347,11 @@ async function sendReminders(env: Bindings, waitUntil: (p: Promise<unknown>) => 
       details: [["Quand", fmtWhen(r.starts_at)], ["Où", r.location], ["Billet n°", r.ticket_code]],
       button: { label: "Voir mon billet", url: `${site}/tickets` },
       footer: "Tu ne peux plus venir ? Annule depuis l'app pour laisser ta place à quelqu'un sur liste d'attente.",
+    });
+    await notify(env, waitUntil, r.user_id, {
+      title: `C'est demain : ${r.title}`,
+      body: `${fmtWhen(r.starts_at)} · ${r.location}. Ton billet est dans l'app.`,
+      url: "/tickets",
     });
   }
   const ids = results.map((r) => r.id);

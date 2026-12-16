@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { Avatar, Button, Empty, ErrorNote, Icon, Page, PlacesInfo, Spinner } from "../components/ui";
 import { api, fmtLong, fmtTime, type EventItem } from "../lib";
 import { STATUS_LABEL } from "./Organizer";
+import { AttendanceStats } from "../components/AttendanceStats";
 
 type Attendee = {
   id: number;
@@ -63,6 +64,8 @@ export default function Attendees() {
           <Button variant="ghost" className="w-full"><Icon name="download" className="size-4" />Export CSV</Button>
         </a>
       </div>
+
+      <AttendanceStats eventId={ev.id} />
 
       <h2 className="mb-3 mt-6 text-lg font-black">
         Inscrits ({confirmed.length})
