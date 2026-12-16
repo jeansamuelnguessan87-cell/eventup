@@ -54,6 +54,7 @@ export function TabBar() {
   const tabs: { to: string; label: string; icon: keyof typeof paths; roles?: Role[] }[] = [
     { to: "/", label: "Explorer", icon: "explore" },
     { to: "/tickets", label: "Mes billets", icon: "ticket" },
+    { to: "/calendar", label: "Agenda", icon: "calendar" },
     { to: "/organizer", label: "Organiser", icon: "plus", roles: ["organizer", "admin"] },
     { to: "/admin", label: "Admin", icon: "shield", roles: ["admin"] },
     { to: "/profile", label: "Profil", icon: "user" },

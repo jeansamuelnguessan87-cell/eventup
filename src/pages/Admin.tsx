@@ -30,7 +30,16 @@ type AdminUser = {
   registrations_count: number;
 };
 
-type Stats = { users: number; pending_organizers: number; published_events: number; confirmed_registrations: number };
+type Stats = {
+  users: number;
+  organizers: number;
+  pending_organizers: number;
+  published_events: number;
+  confirmed_registrations: number;
+  checked_in: number;
+  questions: number;
+};
+type Weekly = { weeks: string[]; series: { users: number[]; events: number[]; registrations: number[] } };
 type Tab = "users" | "events" | "registrations";
 
 const REG_STATUS = {
@@ -77,6 +86,7 @@ export default function Admin() {
   const [regs, setRegs] = useState<AdminRegistration[] | null>(null);
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
+  const [weekly, setWeekly] = useState<Weekly | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -89,13 +99,14 @@ export default function Admin() {
       api<{ events: EventItem[] }>("/admin/events"),
       api<{ registrations: AdminRegistration[] }>("/admin/registrations"),
       api<{ users: AdminUser[] }>("/admin/users"),
-      api<{ stats: Stats }>("/admin/stats"),
+      api<{ stats: Stats } & Weekly>("/admin/stats"),
     ])
       .then(([e, r, u, s]) => {
         setEvents(e.events);
         setRegs(r.registrations);
         setUsers(u.users);
         setStats(s.stats);
+        setWeekly({ weeks: s.weeks, series: s.series });
       })
       .catch((e) => setError(e.message));
   }, []);
@@ -157,8 +168,12 @@ export default function Admin() {
           <Stat value={stats.users} label="utilisateurs" />
           <Stat value={stats.published_events} label="événements en ligne" />
           <Stat value={stats.confirmed_registrations} label="inscriptions" />
+          <Stat value={stats.organizers} label="organisateurs" />
+          <Stat value={stats.checked_in} label="entrées scannées" />
+          <Stat value={stats.questions} label="questions posées" />
         </div>
       )}
+      {weekly && <WeeklyChart data={weekly} />}
 
       {stats && stats.pending_organizers > 0 && !(tab === "users" && userFilter === "pending") && (
         <button
@@ -362,5 +377,43 @@ export default function Admin() {
         )}
       </div>
     </Page>
+  );
+}
+
+const SERIES = {
+  registrations: { label: "Inscriptions", color: "bg-accent" },
+  users: { label: "Nouveaux comptes", color: "bg-violet" },
+  events: { label: "Événements créés", color: "bg-emerald-400" },
+} as const;
+
+// Activity per week (last 8 weeks), one metric at a time.
+function WeeklyChart({ data }: { data: Weekly }) {
+  const [metric, setMetric] = useState<keyof typeof SERIES>("registrations");
+  const values = data.series[metric];
+  const max = Math.max(1, ...values);
+  const day = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" }).format(new Date(iso));
+  return (
+    <section className="mt-4 rounded-3xl bg-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-bold uppercase tracking-wider text-muted">Activité par semaine</h2>
+        <div className="flex gap-1">
+          {(Object.keys(SERIES) as (keyof typeof SERIES)[]).map((k) => (
+            <button key={k} onClick={() => setMetric(k)} className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${metric === k ? "bg-white text-ink" : "bg-raised text-muted"}`}>
+              {SERIES[k].label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="mt-4 flex h-32 items-end gap-1.5">
+        {values.map((v, i) => (
+          <div key={data.weeks[i]} className="flex min-w-0 flex-1 flex-col items-center gap-1" title={`Semaine du ${day(data.weeks[i])} : ${v}`}>
+            <span className="text-[11px] font-bold">{v}</span>
+            <div className={`w-full rounded-t-md ${SERIES[metric].color} ${i === values.length - 1 ? "" : "opacity-70"}`} style={{ height: `${Math.max(2, (v / max) * 90)}px` }} />
+            <span className="text-[9px] text-muted">{day(data.weeks[i])}</span>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-[11px] text-muted">Semaines du lundi au dimanche ; la dernière barre est la semaine en cours.</p>
+    </section>
   );
 }

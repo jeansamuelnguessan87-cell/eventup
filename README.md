@@ -126,6 +126,10 @@ Avant chaque nouvelle version sur le Play Store, augmenter `versionCode` dans `a
 - Photo de profil ; le QR code du billet ouvre une page avec la photo, le nom, la date et la description (tout organisateur peut y valider l'entrée)
 - Double authentification au choix (Profil) : code à 6 chiffres par e-mail à chaque connexion, 5 essais, renvoi après 60 s
 - Billet validé à l'entrée : e-mail + notification sur le téléphone (Web Push, à activer dans « Mes billets » ; clé `VAPID_PRIVATE_KEY` créée par `node scripts/vapid-key.mjs | npx wrangler secret put VAPID_PRIVATE_KEY`)
+- Agenda de tous les événements : vues jour et semaine (grille horaire façon emploi du temps), mois et année
+- Questions publiques sous chaque événement, réponses de l'organisateur ; notification (et e-mail pour la réponse) à chaque échange
+- Statistiques de présence pour l'organisateur (taux, arrivées par quart d'heure, pic, absents) et activité par semaine dans la console admin
+- Notifications aussi pour la place libérée (liste d'attente) et le rappel de la veille
 
 **Bonus déjà en place**
 - Filtres par catégorie et recherche

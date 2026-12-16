@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useAuth } from "../auth";
+import { Questions } from "../components/Questions";
 import { Button, CategoryPill, ErrorNote, EventImage, Icon, PlacesInfo, Spinner, Empty, Page } from "../components/ui";
 import { api, fmtLong, fmtTime, placesLeft, type EventItem, type Registration } from "../lib";
 
@@ -160,6 +161,8 @@ export default function EventDetail() {
             <p className="whitespace-pre-line leading-relaxed text-white/90">{ev.description}</p>
           </section>
         )}
+
+        <Questions eventId={ev.id} organizer={ev.organizer_name} open={ev.status === "published"} />
 
         {can_manage && (
           <div className="flex flex-wrap gap-2">
