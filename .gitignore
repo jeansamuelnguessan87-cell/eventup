@@ -163,3 +163,14 @@ vite.config.ts.timestamp-*
 # Production demo passwords (scripts/set-prod-passwords.mjs)
 *.local.sql
 *.local.md
+
+# Android signing key and build outputs (never commit the keystore or its passwords)
+android/*.keystore
+android/keystore.local.properties
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/*.apk
+android/*.aab
+android/*.idsig

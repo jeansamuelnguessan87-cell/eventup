@@ -1,0 +1,60 @@
+{
+  "packageId": "com.eventupcampus.app",
+  "host": "eventup.albion-profit-scanner.workers.dev",
+  "name": "EventUp",
+  "launcherName": "EventUp",
+  "display": "standalone",
+  "themeColor": "#000033",
+  "themeColorDark": "#000033",
+  "navigationColor": "#000033",
+  "navigationColorDark": "#000033",
+  "navigationDividerColor": "#000033",
+  "navigationDividerColorDark": "#000033",
+  "backgroundColor": "#000033",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://eventup.albion-profit-scanner.workers.dev/icon-512.png",
+  "maskableIconUrl": "https://eventup.albion-profit-scanner.workers.dev/icon-maskable-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./eventup-release.keystore",
+    "alias": "eventup"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [
+    {
+      "name": "Explorer",
+      "shortName": "Explorer",
+      "url": "https://eventup.albion-profit-scanner.workers.dev/",
+      "chosenIconUrl": "https://eventup.albion-profit-scanner.workers.dev/icon-192.png"
+    },
+    {
+      "name": "Mes billets",
+      "shortName": "Billets",
+      "url": "https://eventup.albion-profit-scanner.workers.dev/tickets",
+      "chosenIconUrl": "https://eventup.albion-profit-scanner.workers.dev/icon-192.png"
+    }
+  ],
+  "generatorApp": "unknown",
+  "webManifestUrl": "https://eventup.albion-profit-scanner.workers.dev/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://eventup.albion-profit-scanner.workers.dev/",
+  "minSdkVersion": 24,
+  "orientation": "portrait",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "",
+  "displayOverride": [],
+  "appVersion": "1.0.0"
+}
