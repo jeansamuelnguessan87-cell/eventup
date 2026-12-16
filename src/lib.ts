@@ -7,6 +7,7 @@ export type User = {
   role: Role;
   email_verified: boolean;
   avatar_url?: string | null;
+  two_factor?: boolean;
   organizer_request?: OrganizerRequest;
 };
 export type Category = "party" | "talk" | "sport" | "workshop" | "outing" | "tournament";

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
+import { ResendMail } from "../components/ResendMail";
 import { api } from "../lib";
 import { useAuth } from "../auth";
 import { Button, Icon, Page, Spinner } from "../components/ui";
@@ -7,7 +8,7 @@ import { Button, Icon, Page, Spinner } from "../components/ui";
 // Opened from the link in the confirmation e-mail.
 export default function VerifyEmail() {
   const [params] = useSearchParams();
-  const { refresh } = useAuth();
+  const { user, refresh } = useAuth();
   const [state, setState] = useState<{ ok: boolean; message?: string } | null>(null);
   const sent = useRef(false);
 
@@ -32,6 +33,11 @@ export default function VerifyEmail() {
       <p className="mt-2 max-w-sm text-sm text-muted">
         {state.ok ? "Tu peux maintenant t'inscrire aux événements." : state.message}
       </p>
+      {!state.ok && user && !user.email_verified && (
+        <div className="max-w-sm">
+          <ResendMail onResend={() => api("/auth/resend-verification", { method: "POST" })} />
+        </div>
+      )}
       <Link to={state.ok ? "/" : "/profile"} className="mt-6">
         <Button>{state.ok ? "Découvrir les événements" : "Aller à mon profil"}</Button>
       </Link>
@@ -43,19 +49,8 @@ export default function VerifyEmail() {
 export function VerifyEmailBanner() {
   const { user } = useAuth();
   const { pathname } = useLocation();
-  const [status, setStatus] = useState<"idle" | "sending" | "sent" | string>("idle");
 
   if (!user || user.email_verified || pathname === "/verify-email") return null;
-
-  const resend = async () => {
-    setStatus("sending");
-    try {
-      await api("/auth/resend-verification", { method: "POST" });
-      setStatus("sent");
-    } catch (err) {
-      setStatus((err as Error).message);
-    }
-  };
 
   return (
     <div className="border-b border-amber-400/30 bg-amber-400/10 px-4 py-2.5 text-sm">
@@ -63,14 +58,7 @@ export function VerifyEmailBanner() {
         <p className="flex-1 text-amber-100">
           Confirme ton adresse <strong className="break-all">{user.email}</strong> avec le lien reçu par e-mail pour t'inscrire aux événements.
         </p>
-        {status === "sent" ? (
-          <span className="text-xs font-bold text-emerald-400">E-mail renvoyé</span>
-        ) : (
-          <button onClick={resend} disabled={status === "sending"} className="text-xs font-bold text-amber-300 underline disabled:opacity-50">
-            {status === "sending" ? "Envoi…" : "Renvoyer l'e-mail"}
-          </button>
-        )}
-        {status !== "idle" && status !== "sending" && status !== "sent" && <p className="w-full text-xs text-red-400">{status}</p>}
+        <ResendMail compact onResend={() => api("/auth/resend-verification", { method: "POST" })} />
       </div>
     </div>
   );

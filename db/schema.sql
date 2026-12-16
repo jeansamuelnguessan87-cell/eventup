@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   role          TEXT    NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'organizer', 'admin')),
   email_verified_at TEXT, -- NULL until the user clicks the confirmation link
   avatar_url    TEXT,    -- profile photo (/api/images/<id>), shown when the ticket is scanned
+  two_factor_enabled INTEGER NOT NULL DEFAULT 0, -- 1: a code sent by e-mail is asked after the password
   created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
@@ -93,4 +94,14 @@ CREATE TABLE IF NOT EXISTS favorites (
   event_id   INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY (user_id, event_id)
+);
+
+CREATE TABLE IF NOT EXISTS login_challenges (
+  token_hash TEXT    PRIMARY KEY,           -- SHA-256 of the challenge id kept by the browser
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash  TEXT    NOT NULL,              -- SHA-256 of challenge id + code
+  expires_at TEXT    NOT NULL,
+  attempts   INTEGER NOT NULL DEFAULT 0,    -- wrong codes typed (5 max, kept across resends)
+  resends    INTEGER NOT NULL DEFAULT 0,
+  sent_at    TEXT    NOT NULL
 );

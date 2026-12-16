@@ -6,7 +6,7 @@ import { hashPassword, verifyPassword, newToken, sha256, newTicketCode } from ".
 import { queueMail, fmtWhen } from "./emails";
 
 type Role = "student" | "organizer" | "admin";
-type User = { id: number; name: string; email: string; role: Role; email_verified: boolean; avatar_url: string | null };
+type User = { id: number; name: string; email: string; role: Role; email_verified: boolean; avatar_url: string | null; two_factor: boolean };
 type Bindings = {
   DB: D1Database;
   // Gmail account used to send mail (secrets): SMTP_PASS is a Google "app password".
@@ -199,11 +199,15 @@ const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   let user: User | null = null;
   if (token) {
     user = await c.env.DB.prepare(
-      `SELECT u.id, u.name, u.email, u.role, u.email_verified_at IS NOT NULL AS email_verified, u.avatar_url
+      `SELECT u.id, u.name, u.email, u.role, u.email_verified_at IS NOT NULL AS email_verified, u.avatar_url,
+              u.two_factor_enabled = 1 AS two_factor
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
     ).bind(await sha256(token), new Date().toISOString()).first<User>();
-    if (user) user.email_verified = isVerified(c, user.email_verified);
+    if (user) {
+      user.email_verified = isVerified(c, user.email_verified);
+      user.two_factor = Boolean(user.two_factor);
+    }
   }
   c.set("user", user);
   await next();
@@ -301,8 +305,10 @@ app.post("/auth/login", async (c) => {
   if ((await countAttempts(c, emailKey)) >= MAX_FAILED_PER_EMAIL || (await countAttempts(c, ipKey)) >= MAX_FAILED_PER_IP) {
     throw new HttpError(429, "Trop de tentatives, réessayez dans 15 minutes");
   }
-  const row = await c.env.DB.prepare("SELECT id, name, email, role, email_verified_at IS NOT NULL AS email_verified, password_hash FROM users WHERE email = ?")
-    .bind(email).first<User & { password_hash: string }>();
+  const row = await c.env.DB.prepare(
+    `SELECT id, name, email, role, email_verified_at IS NOT NULL AS email_verified, avatar_url,
+            two_factor_enabled = 1 AS two_factor, password_hash FROM users WHERE email = ?`,
+  ).bind(email).first<User & { password_hash: string }>();
   dummyHash ??= hashPassword("timing-equalizer");
   const valid = await verifyPassword(password, row?.password_hash ?? (await dummyHash));
   if (!row || !valid) {
@@ -310,9 +316,112 @@ app.post("/auth/login", async (c) => {
     throw new HttpError(401, "E-mail ou mot de passe incorrect");
   }
   await c.env.DB.prepare("DELETE FROM auth_attempts WHERE key = ?").bind(emailKey).run();
+  if (row.two_factor) {
+    // Password is right: now ask for the code sent by e-mail; no session yet.
+    const challenge = newToken();
+    await sendLoginCode(c, row, challenge, true);
+    return c.json({ two_factor: true, challenge, email_hint: maskEmail(row.email) });
+  }
   await startSession(c, row.id);
+  return c.json({ user: await loginUser(c, row) });
+});
+
+async function loginUser(c: Ctx, row: User & { password_hash?: string }) {
   const { password_hash: _, ...user } = row;
-  return c.json({ user: { ...user, email_verified: isVerified(c, user.email_verified), organizer_request: await organizerRequestStatus(c, row.id) } });
+  return { ...user, two_factor: Boolean(user.two_factor), email_verified: isVerified(c, user.email_verified), organizer_request: await organizerRequestStatus(c, row.id) };
+}
+
+// ----- two-step login (code by e-mail) -----
+
+const LOGIN_CODE_MINUTES = 10;
+const MAX_CODE_ATTEMPTS = 5;
+const MAX_CODE_RESENDS = 3;
+const RESEND_COOLDOWN_S = 60;
+
+const maskEmail = (email: string) => email.replace(/^(.)(.*)(@.*)$/, (_, a: string, b: string, d: string) => `${a}${"•".repeat(Math.min(b.length, 6))}${d}`);
+const codeHash = (challenge: string, code: string) => sha256(`${challenge}:${code}`);
+// Mail can reach this address (demo accounts use .test, which receives nothing).
+const canMail = (c: Ctx, email: string) => isLocal(c) || (mailConfigured(c) && !email.endsWith(".test"));
+
+async function sendLoginCode(c: Ctx, user: { id: number; name: string; email: string }, challenge: string, fresh: boolean) {
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0");
+  const now = new Date();
+  const expires = new Date(now.getTime() + LOGIN_CODE_MINUTES * 60_000).toISOString();
+  const tokenHash = await sha256(challenge);
+  if (fresh) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM login_challenges WHERE user_id = ? OR expires_at < ?").bind(user.id, now.toISOString()),
+      c.env.DB.prepare("INSERT INTO login_challenges (token_hash, user_id, code_hash, expires_at, sent_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(tokenHash, user.id, await codeHash(challenge, code), expires, now.toISOString()),
+    ]);
+  } else {
+    await c.env.DB.prepare("UPDATE login_challenges SET code_hash = ?, expires_at = ?, sent_at = ?, resends = resends + 1 WHERE token_hash = ?")
+      .bind(await codeHash(challenge, code), expires, now.toISOString(), tokenHash).run();
+  }
+  mail(c, user.email, {
+    subject: `${code} : ton code de connexion EventUp`,
+    greeting: `Salut ${user.name.split(" ")[0]},`,
+    lines: ["Voici ton code pour te connecter à EventUp :"],
+    details: [["Code", code]],
+    footer: `Ce code est valable ${LOGIN_CODE_MINUTES} minutes. Si ce n'est pas toi qui essaies de te connecter, change ton mot de passe.`,
+  });
+}
+
+type Challenge = { user_id: number; expires_at: string; attempts: number; resends: number; sent_at: string };
+async function getChallenge(c: Ctx, challenge: unknown) {
+  const id = typeof challenge === "string" ? challenge : "";
+  const row = id && (await c.env.DB.prepare("SELECT user_id, expires_at, attempts, resends, sent_at FROM login_challenges WHERE token_hash = ?")
+    .bind(await sha256(id)).first<Challenge>());
+  if (!row || row.expires_at < new Date().toISOString() || row.attempts >= MAX_CODE_ATTEMPTS) {
+    throw new HttpError(401, "Code expiré ou trop d'essais : reconnectez-vous avec votre mot de passe");
+  }
+  return { id, row };
+}
+
+app.post("/auth/login/verify", async (c) => {
+  const data = await body(c);
+  const { id, row } = await getChallenge(c, data.challenge);
+  const code = String(data.code ?? "").replace(/\s/g, "");
+  const tokenHash = await sha256(id);
+  const ok = /^\d{6}$/.test(code) &&
+    (await c.env.DB.prepare("SELECT 1 FROM login_challenges WHERE token_hash = ? AND code_hash = ?").bind(tokenHash, await codeHash(id, code)).first());
+  if (!ok) {
+    await c.env.DB.prepare("UPDATE login_challenges SET attempts = attempts + 1 WHERE token_hash = ?").bind(tokenHash).run();
+    const left = MAX_CODE_ATTEMPTS - row.attempts - 1;
+    throw new HttpError(401, left > 0 ? `Code incorrect (${left} essai${left > 1 ? "s" : ""} restant${left > 1 ? "s" : ""})` : "Code incorrect : reconnectez-vous avec votre mot de passe");
+  }
+  await c.env.DB.prepare("DELETE FROM login_challenges WHERE user_id = ?").bind(row.user_id).run();
+  const user = await c.env.DB.prepare(
+    `SELECT id, name, email, role, email_verified_at IS NOT NULL AS email_verified, avatar_url, two_factor_enabled = 1 AS two_factor
+     FROM users WHERE id = ?`,
+  ).bind(row.user_id).first<User>();
+  if (!user) throw new HttpError(401, "Compte introuvable");
+  await startSession(c, user.id);
+  return c.json({ user: await loginUser(c, user) });
+});
+
+app.post("/auth/login/resend", async (c) => {
+  const { id, row } = await getChallenge(c, (await body(c)).challenge);
+  const wait = RESEND_COOLDOWN_S - Math.floor((Date.now() - Date.parse(row.sent_at)) / 1000);
+  if (wait > 0) throw new HttpError(429, `Attendez encore ${wait} s avant de renvoyer le code`);
+  if (row.resends >= MAX_CODE_RESENDS) throw new HttpError(429, "Trop d'envois : reconnectez-vous avec votre mot de passe");
+  const user = await c.env.DB.prepare("SELECT id, name, email FROM users WHERE id = ?").bind(row.user_id).first<{ id: number; name: string; email: string }>();
+  if (!user) throw new HttpError(401, "Compte introuvable");
+  await sendLoginCode(c, user, id, false);
+  return c.json({ ok: true });
+});
+
+// Turn the two-step login on or off (password asked again).
+app.put("/me/two-factor", async (c) => {
+  const user = requireUser(c);
+  const data = await body(c);
+  const row = await c.env.DB.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(String(data.password ?? ""), row.password_hash))) throw new HttpError(403, "Mot de passe incorrect");
+  const enabled = data.enabled === true;
+  if (enabled && !canMail(c, user.email)) throw new HttpError(400, "Les e-mails ne peuvent pas être envoyés à cette adresse : double authentification impossible");
+  await c.env.DB.prepare("UPDATE users SET two_factor_enabled = ? WHERE id = ?").bind(enabled ? 1 : 0, user.id).run();
+  if (!enabled) await c.env.DB.prepare("DELETE FROM login_challenges WHERE user_id = ?").bind(user.id).run();
+  return c.json({ two_factor: enabled });
 });
 
 app.post("/auth/logout", async (c) => {
@@ -493,6 +602,7 @@ async function deleteAccount(c: Ctx, target: { id: number; name: string }) {
     db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM email_tokens WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(target.id),
+    db.prepare("DELETE FROM login_challenges WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM organizer_requests WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM images WHERE id = (SELECT CAST(substr(avatar_url, 13) AS INTEGER) FROM users WHERE id = ? AND avatar_url LIKE '/api/images/%')").bind(target.id),
     db.prepare("UPDATE images SET uploaded_by = NULL WHERE uploaded_by = ?").bind(target.id),
@@ -723,11 +833,10 @@ type TicketRow = { id: number; event_id: number; status: string; checked_in_at: 
 const TICKET_SELECT = `SELECT r.id, r.event_id, r.status, r.checked_in_at, u.name, u.avatar_url
   FROM registrations r JOIN users u ON u.id = r.user_id WHERE r.ticket_code = ?`;
 
-// Scans a ticket at the entrance.
+// Scans a ticket at the entrance. Any organizer can do it (club members help at the door), not only the event's owner.
 app.post("/events/:id/checkin", async (c) => {
-  const user = requireUser(c, "organizer", "admin");
+  requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
-  if (!canManage(user, ev)) throw new HttpError(403, "Accès refusé");
   const reg = await c.env.DB.prepare(TICKET_SELECT).bind(ticketCode((await body(c)).code)).first<TicketRow>();
   if (!reg) throw new HttpError(404, "Billet inconnu");
   if (reg.event_id !== ev.id) throw new HttpError(409, `${reg.name} : ce billet est pour un autre événement`);
@@ -742,7 +851,7 @@ app.post("/events/:id/checkin", async (c) => {
 });
 
 // Page opened by the ticket QR code: holder (name, photo) and event. The code itself is the secret,
-// as on a paper ticket; no e-mail is shown. The organizer of the event can check the ticket in from it.
+// as on a paper ticket; no e-mail is shown. Any organizer can check the ticket in from it.
 app.get("/tickets/:code", async (c) => {
   const code = ticketCode(c.req.param("code"));
   const reg = await c.env.DB.prepare(TICKET_SELECT).bind(code).first<TicketRow>();
@@ -757,7 +866,7 @@ app.get("/tickets/:code", async (c) => {
       id: ev.id, title: ev.title, description: ev.description, category: ev.category, location: ev.location,
       starts_at: ev.starts_at, image_url: ev.image_url, status: ev.status,
     },
-    can_check_in: canManage(c.get("user"), ev),
+    can_check_in: ["organizer", "admin"].includes(c.get("user")?.role ?? ""),
   });
 });
 
