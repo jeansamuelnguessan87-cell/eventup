@@ -1,22 +1,11 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
+import { detectPlatform, isInstalledApp } from "../platform";
+import { IosSteps } from "./IosInstall";
 
 const APK_URL = "/downloads/EventUp.apk";
 const APK_INFO = "Version 1.0.6 · 0,9 Mo · Android 7 et plus";
 
-type Platform = "android" | "ios" | "desktop";
-
-function detectPlatform(): Platform {
-  const ua = navigator.userAgent;
-  if (/android/i.test(ua)) return "android";
-  if (/iphone|ipad|ipod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "ios";
-  return "desktop";
-}
-
-// True when the page already runs inside the installed app (Android app or home-screen PWA).
-function isInstalledApp() {
-  return window.matchMedia("(display-mode: standalone)").matches || document.referrer.startsWith("android-app://");
-}
 
 export function AndroidLogo({ className = "size-5" }: { className?: string }) {
   return (
@@ -53,11 +42,9 @@ export function AppDownloadCard() {
 
       {platform === "ios" ? (
         <div className="mt-4 rounded-2xl bg-raised p-4 text-sm">
-          <p className="font-bold">Sur iPhone, en 2 étapes :</p>
-          <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted">
-            <li>Touche le bouton <strong className="text-white">Partager</strong> de Safari.</li>
-            <li>Choisis <strong className="text-white">Sur l'écran d'accueil</strong>.</li>
-          </ol>
+          <p className="mb-3 font-bold">Sur iPhone, en 3 étapes (gratuit, sans App Store) :</p>
+          <IosSteps />
+          <p className="mt-3 text-xs text-muted">Les notifications marchent une fois l'app installée (iOS 16.4 ou plus récent).</p>
         </div>
       ) : (
         <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center">
