@@ -90,3 +90,29 @@ export const isoToLocalInput = (iso: string) => {
 export const localInputToIso = (value: string) => new Date(value).toISOString();
 
 export const placesLeft = (e: Pick<EventItem, "capacity" | "registered_count">) => Math.max(0, e.capacity - e.registered_count);
+
+// Shrinks a picked photo (max 1600 px, JPEG) before upload: phone photos are often 5-10 MB.
+async function resizeImage(file: File, max = 1600): Promise<Blob> {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new ApiError(400, "Impossible de lire cette image");
+  });
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+  if (!blob) throw new ApiError(400, "Impossible de préparer cette image");
+  return blob;
+}
+
+// Uploads a photo and returns its URL on the site (/api/images/<id>).
+export async function uploadImage(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) throw new ApiError(400, "Choisissez une image");
+  const blob = await resizeImage(file);
+  const res = await fetch("/api/uploads", { method: "POST", headers: { "Content-Type": blob.type }, body: blob, credentials: "same-origin" });
+  const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+  if (!res.ok || !data.url) throw new ApiError(res.status, data.error ?? "Envoi de l'image impossible");
+  return data.url;
+}

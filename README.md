@@ -117,6 +117,7 @@ Avant chaque nouvelle version sur le Play Store, augmenter `appVersionCode` dans
 - Validation des organisateurs : tout le monde s'inscrit comme étudiant ; une demande « J'organise » (à l'inscription ou depuis le profil)
   arrive dans l'onglet Utilisateurs de l'admin, qui valide, refuse, ou retire le statut plus tard
 - Confirmation de l'adresse e-mail à la création du compte
+- Photo d'événement envoyée depuis le téléphone ou l'ordinateur (ou lien d'une image)
 
 **Bonus déjà en place**
 - Filtres par catégorie et recherche
@@ -138,6 +139,7 @@ scripts/       génération des données de démo et des icônes PWA
 ## Limites connues
 
 - Les images des événements de démo sont des photos aléatoires (picsum.photos) : à remplacer par de vraies affiches.
-- Pas d'envoi d'image : l'organisateur colle une URL d'image (sinon un visuel coloré par catégorie s'affiche).
+- Les photos envoyées sont stockées dans la base D1 (réduites à 1600 px en JPEG dans le navigateur, 1,5 Mo maximum) :
+  suffisant pour la démo ; pour beaucoup d'images, passer sur Cloudflare R2.
 - Pas de notifications ni de rappels (seul l'e-mail de confirmation est envoyé).
 - E-mails envoyés depuis une adresse @gmail.com : ils peuvent arriver dans les spams, à vérifier avant la démo.

@@ -69,3 +69,12 @@ CREATE TABLE IF NOT EXISTS registrations (
   UNIQUE (user_id, event_id)
 );
 CREATE INDEX IF NOT EXISTS idx_registrations_event ON registrations(event_id, status);
+
+-- Uploaded event pictures (see db/migrations/002_images.sql).
+CREATE TABLE IF NOT EXISTS images (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  content_type TEXT    NOT NULL CHECK (content_type IN ('image/jpeg', 'image/png', 'image/webp')),
+  data         BLOB    NOT NULL,
+  uploaded_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
