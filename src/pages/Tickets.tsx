@@ -72,8 +72,8 @@ function Ticket({ row }: { row: TicketRow }) {
   }, [open, qr, row]);
 
   return (
-    <div className="overflow-hidden rounded-3xl bg-card">
-      <Link to={`/events/${row.id}`} className="flex gap-4 p-3">
+    <div className="overflow-hidden rounded-3xl">
+      <Link to={`/events/${row.id}`} className="ticket-top flex gap-4 bg-card p-3">
         <EventImage event={row} className="size-20 shrink-0 rounded-2xl" />
         <div className="min-w-0 flex-1 py-1">
           <p className="truncate text-lg font-extrabold leading-tight">{row.title}</p>
@@ -81,10 +81,7 @@ function Ticket({ row }: { row: TicketRow }) {
           <p className="truncate text-sm text-muted">{row.location}</p>
         </div>
       </Link>
-      <div className="relative border-t border-dashed border-line">
-        <span className="absolute -left-3 -top-3 size-6 rounded-full bg-ink" />
-        <span className="absolute -right-3 -top-3 size-6 rounded-full bg-ink" />
-      </div>
+      <div className="ticket-bottom border-t border-dashed border-line bg-card">
       <div className="flex items-center justify-between gap-3 p-4">
         {row.status === "cancelled" ? (
           <span className="text-sm font-bold text-red-400">Événement annulé</span>
@@ -105,6 +102,7 @@ function Ticket({ row }: { row: TicketRow }) {
           <p className="text-xs text-muted">À présenter à l'entrée</p>
         </div>
       )}
+      </div>
     </div>
   );
 }
