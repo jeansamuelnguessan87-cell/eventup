@@ -132,7 +132,7 @@ export default function EventDetail() {
       </div>
 
       {/* Sticky call to action above the tab bar */}
-      <div className="fixed inset-x-0 bottom-[72px] z-20 px-4">
+      <div className="fixed inset-x-0 bottom-[calc(72px+env(safe-area-inset-bottom))] z-20 px-4">
         <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-3xl border border-line bg-card/95 p-3 shadow-2xl backdrop-blur-xl">
           {reg ? (
             <>
@@ -164,7 +164,7 @@ export default function EventDetail() {
       </div>
 
       {toast && (
-        <div className="fixed inset-x-0 top-4 z-40 flex justify-center px-4">
+        <div className="fixed inset-x-0 top-[calc(env(safe-area-inset-top)+1rem)] z-40 flex justify-center px-4">
           <p className="rounded-full bg-white px-5 py-2.5 text-sm font-bold text-ink shadow-2xl">{toast}</p>
         </div>
       )}

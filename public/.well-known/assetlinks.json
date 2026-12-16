@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.eventupcampus.app",
+      "sha256_cert_fingerprints": ["58:4F:21:C2:4C:9E:70:16:0C:EA:BF:00:FE:68:8E:14:13:A1:38:ED:C5:A3:73:E2:6C:87:1C:19:E7:97:B8:14"]
+    }
+  }
+]

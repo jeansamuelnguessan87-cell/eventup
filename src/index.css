@@ -13,6 +13,9 @@
 
 html, body, #root { min-height: 100%; }
 body {
+  /* Keeps content clear of the notch / status bar when installed as an app. */
+  padding-top: env(safe-area-inset-top);
+  -webkit-text-size-adjust: 100%;
   background: var(--color-ink);
   color: #fff;
   -webkit-font-smoothing: antialiased;
