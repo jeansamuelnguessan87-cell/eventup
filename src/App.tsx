@@ -1,5 +1,6 @@
 import { Route, Routes } from "react-router";
 import { RequireRole, TabBar } from "./components/ui";
+import { IosInstallBanner } from "./components/IosInstall";
 import Explore from "./pages/Explore";
 import EventDetail from "./pages/EventDetail";
 import Tickets from "./pages/Tickets";
@@ -40,6 +41,7 @@ export default function App() {
         <Route path="/admin" element={<RequireRole roles={["admin"]}><Admin /></RequireRole>} />
         <Route path="*" element={<NotFound />} />
       </Routes>
+      <IosInstallBanner />
       <TabBar />
     </>
   );
