@@ -1,16 +1,18 @@
 // Admin console.
-import { type Role, type Ctx, app, HttpError, body, idParam, requireUser, EVENT_SELECT, promoteWaitlist } from "../app";
+import { type Role, type Ctx, router, HttpError, body, idParam, requireUser, EVENT_SELECT, promoteWaitlist } from "../app";
 import { deleteAccount } from "./auth";
+
+export const routes = router();
 
 // ---------- admin ----------
 
-app.get("/admin/events", async (c) => {
+routes.get("/admin/events", async (c) => {
   requireUser(c, "admin");
   const { results } = await c.env.DB.prepare(`${EVENT_SELECT} ORDER BY e.starts_at DESC`).all();
   return c.json({ events: results });
 });
 
-app.get("/admin/registrations", async (c) => {
+routes.get("/admin/registrations", async (c) => {
   requireUser(c, "admin");
   const { results } = await c.env.DB.prepare(
     `SELECT r.id, r.status, r.ticket_code, r.created_at, u.id AS user_id, u.name AS user_name, u.email AS user_email,
@@ -21,7 +23,7 @@ app.get("/admin/registrations", async (c) => {
   return c.json({ registrations: results });
 });
 
-app.get("/admin/stats", async (c) => {
+routes.get("/admin/stats", async (c) => {
   requireUser(c, "admin");
   const row = await c.env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM users) AS users,
@@ -51,7 +53,7 @@ app.get("/admin/stats", async (c) => {
   return c.json({ stats: row, weeks: starts.map((t) => new Date(t).toISOString()), series: { users, events, registrations } });
 });
 
-app.get("/admin/users", async (c) => {
+routes.get("/admin/users", async (c) => {
   requireUser(c, "admin");
   const { results } = await c.env.DB.prepare(
     `SELECT u.id, u.name, u.email, u.role, u.created_at, u.email_verified_at IS NOT NULL AS email_verified,
@@ -76,7 +78,7 @@ export async function adminTarget(c: Ctx) {
   return target;
 }
 
-app.put("/admin/users/:id/role", async (c) => {
+routes.put("/admin/users/:id/role", async (c) => {
   const target = await adminTarget(c);
   const role = (await body(c)).role;
   if (role !== "student" && role !== "organizer" && role !== "admin") throw new HttpError(400, "Rôle invalide");
@@ -95,19 +97,19 @@ app.put("/admin/users/:id/role", async (c) => {
 
 // Deletes an account with its sessions, registrations and its cancelled or removed events.
 // Refused while the user still has events online: remove them first.
-app.delete("/admin/users/:id", async (c) => {
+routes.delete("/admin/users/:id", async (c) => {
   await deleteAccount(c, await adminTarget(c));
   return c.json({ ok: true });
 });
 
-app.post("/admin/users/:id/verify-email", async (c) => {
+routes.post("/admin/users/:id/verify-email", async (c) => {
   requireUser(c, "admin");
   await c.env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ? AND email_verified_at IS NULL")
     .bind(new Date().toISOString(), idParam(c)).run();
   return c.json({ ok: true });
 });
 
-app.post("/admin/users/:id/reject-organizer", async (c) => {
+routes.post("/admin/users/:id/reject-organizer", async (c) => {
   requireUser(c, "admin");
   const id = idParam(c);
   await c.env.DB.prepare("UPDATE organizer_requests SET status = 'rejected', decided_at = ? WHERE user_id = ? AND status = 'pending'")
@@ -115,7 +117,7 @@ app.post("/admin/users/:id/reject-organizer", async (c) => {
   return c.json({ ok: true });
 });
 
-app.delete("/admin/events/:id", async (c) => {
+routes.delete("/admin/events/:id", async (c) => {
   requireUser(c, "admin");
   const id = idParam(c);
   await c.env.DB.prepare("UPDATE events SET status = 'removed' WHERE id = ?").bind(id).run();
@@ -123,13 +125,13 @@ app.delete("/admin/events/:id", async (c) => {
 });
 
 // Puts a removed or cancelled event back online.
-app.post("/admin/events/:id/restore", async (c) => {
+routes.post("/admin/events/:id/restore", async (c) => {
   requireUser(c, "admin");
   await c.env.DB.prepare("UPDATE events SET status = 'published' WHERE id = ? AND status != 'published'").bind(idParam(c)).run();
   return c.json({ ok: true });
 });
 
-app.delete("/admin/registrations/:id", async (c) => {
+routes.delete("/admin/registrations/:id", async (c) => {
   requireUser(c, "admin");
   const reg = await c.env.DB.prepare("SELECT event_id FROM registrations WHERE id = ?").bind(idParam(c)).first<{ event_id: number }>();
   if (!reg) throw new HttpError(404, "Inscription introuvable");

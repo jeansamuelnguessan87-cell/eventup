@@ -1,10 +1,12 @@
 // Calendar views and favorites.
-import { app, HttpError, idParam, me, requireUser, EVENT_SELECT, getEvent, origin } from "../app";
+import { router, HttpError, idParam, me, requireUser, EVENT_SELECT, getEvent, origin } from "../app";
+
+export const routes = router();
 
 // ---------- calendar ----------
 
 // Events between two dates (calendar views: day, week, month, year). Cancelled ones are kept, shown struck through.
-app.get("/calendar", async (c) => {
+routes.get("/calendar", async (c) => {
   const from = Date.parse(c.req.query("from") ?? "");
   const to = Date.parse(c.req.query("to") ?? "");
   if (!from || !to || to <= from || to - from > 400 * 86_400_000) throw new HttpError(400, "Période invalide");
@@ -25,20 +27,20 @@ app.get("/calendar", async (c) => {
 
 // ---------- favorites & calendar ----------
 
-app.post("/events/:id/favorite", async (c) => {
+routes.post("/events/:id/favorite", async (c) => {
   const user = requireUser(c);
   const ev = await getEvent(c, idParam(c));
   await c.env.DB.prepare("INSERT OR IGNORE INTO favorites (user_id, event_id) VALUES (?, ?)").bind(user.id, ev.id).run();
   return c.json({ is_favorite: true });
 });
 
-app.delete("/events/:id/favorite", async (c) => {
+routes.delete("/events/:id/favorite", async (c) => {
   const user = requireUser(c);
   await c.env.DB.prepare("DELETE FROM favorites WHERE user_id = ? AND event_id = ?").bind(user.id, idParam(c)).run();
   return c.json({ is_favorite: false });
 });
 
-app.get("/me/favorites", async (c) => {
+routes.get("/me/favorites", async (c) => {
   const user = requireUser(c);
   const { results } = await c.env.DB.prepare(
     `${EVENT_SELECT} JOIN favorites f ON f.event_id = e.id
@@ -48,7 +50,7 @@ app.get("/me/favorites", async (c) => {
 });
 
 // "Add to my calendar" file (works with Google Calendar, Outlook and the iPhone / Android calendars).
-app.get("/events/:id/calendar.ics", async (c) => {
+routes.get("/events/:id/calendar.ics", async (c) => {
   const ev = await getEvent(c, idParam(c));
   if (ev.status !== "published") throw new HttpError(404, "Événement introuvable");
   const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");

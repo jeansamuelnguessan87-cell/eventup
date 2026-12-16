@@ -1,11 +1,13 @@
 // Attendance stats, public questions under events, reviews after the event.
-import { type Ctx, app, HttpError, body, str, idParam, me, requireUser, getEvent, canManage, origin, mail, notify, countAttempts, recordAttempts, requireVerified } from "../app";
+import { type Ctx, router, HttpError, body, str, idParam, me, requireUser, getEvent, canManage, origin, mail, notify, countAttempts, recordAttempts, requireVerified } from "../app";
+
+export const routes = router();
 
 // ---------- attendance stats (event organizer) ----------
 
 export const parisTime = (iso: string) => new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" }).format(new Date(iso));
 
-app.get("/events/:id/stats", async (c) => {
+routes.get("/events/:id/stats", async (c) => {
   const user = requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
   if (!canManage(user, ev)) throw new HttpError(403, "Accès refusé");
@@ -42,7 +44,7 @@ app.get("/events/:id/stats", async (c) => {
 
 export const MAX_QUESTIONS_PER_USER = 10; // per 15 minutes
 
-app.get("/events/:id/questions", async (c) => {
+routes.get("/events/:id/questions", async (c) => {
   const ev = await getEvent(c, idParam(c));
   const user = me(c);
   const { results } = await c.env.DB.prepare(
@@ -63,7 +65,7 @@ app.get("/events/:id/questions", async (c) => {
   });
 });
 
-app.post("/events/:id/questions", async (c) => {
+routes.post("/events/:id/questions", async (c) => {
   const user = requireUser(c);
   requireVerified(user);
   const ev = await getEvent(c, idParam(c));
@@ -92,7 +94,7 @@ export async function getQuestion(c: Ctx, eventId: number) {
 }
 
 // The event's organizer (or an admin) answers; the person who asked is told by notification and e-mail.
-app.put("/events/:id/questions/:qid/answer", async (c) => {
+routes.put("/events/:id/questions/:qid/answer", async (c) => {
   const user = requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
   if (!canManage(user, ev)) throw new HttpError(403, "Seul l'organisateur de l'événement peut répondre");
@@ -118,7 +120,7 @@ app.put("/events/:id/questions/:qid/answer", async (c) => {
   return c.json({ ok: true });
 });
 
-app.delete("/events/:id/questions/:qid", async (c) => {
+routes.delete("/events/:id/questions/:qid", async (c) => {
   const user = requireUser(c);
   const ev = await getEvent(c, idParam(c));
   const q = await getQuestion(c, ev.id);
@@ -128,7 +130,7 @@ app.delete("/events/:id/questions/:qid", async (c) => {
 });
 
 // Anyone signed in can report someone else's question; admins see reported ones first in the console.
-app.post("/events/:id/questions/:qid/report", async (c) => {
+routes.post("/events/:id/questions/:qid/report", async (c) => {
   const user = requireUser(c);
   const ev = await getEvent(c, idParam(c));
   const q = await getQuestion(c, ev.id);
@@ -140,7 +142,7 @@ app.post("/events/:id/questions/:qid/report", async (c) => {
   return c.json({ ok: true });
 });
 
-app.get("/admin/questions", async (c) => {
+routes.get("/admin/questions", async (c) => {
   requireUser(c, "admin");
   const { results } = await c.env.DB.prepare(
     `SELECT q.id, q.event_id, q.body, q.answer, q.created_at, e.title AS event_title, u.name, u.email,
@@ -152,7 +154,7 @@ app.get("/admin/questions", async (c) => {
 });
 
 // The admin keeps a reported question: its reports are cleared.
-app.delete("/admin/questions/:qid/reports", async (c) => {
+routes.delete("/admin/questions/:qid/reports", async (c) => {
   requireUser(c, "admin");
   await c.env.DB.prepare("DELETE FROM question_reports WHERE question_id = ?").bind(Number(c.req.param("qid"))).run();
   return c.json({ ok: true });
@@ -169,7 +171,7 @@ export async function organizerRating(db: D1Database, organizerId: number) {
   return { average: r?.average ?? null, count: r?.count ?? 0 };
 }
 
-app.get("/events/:id/reviews", async (c) => {
+routes.get("/events/:id/reviews", async (c) => {
   const ev = await getEvent(c, idParam(c));
   const user = me(c);
   const { results } = await c.env.DB.prepare(
@@ -195,7 +197,7 @@ app.get("/events/:id/reviews", async (c) => {
 });
 
 // One review per participant (confirmed registration), once the event has started; sending again updates it.
-app.put("/events/:id/review", async (c) => {
+routes.put("/events/:id/review", async (c) => {
   const user = requireUser(c);
   const ev = await getEvent(c, idParam(c));
   if (Date.parse(String(ev.starts_at)) > Date.now()) throw new HttpError(409, "Tu pourras donner ton avis une fois l'événement commencé");
@@ -213,13 +215,13 @@ app.put("/events/:id/review", async (c) => {
   return c.json({ ok: true });
 });
 
-app.delete("/events/:id/review", async (c) => {
+routes.delete("/events/:id/review", async (c) => {
   const user = requireUser(c);
   await c.env.DB.prepare("DELETE FROM event_reviews WHERE event_id = ? AND user_id = ?").bind(idParam(c), user.id).run();
   return c.json({ ok: true });
 });
 
-app.get("/organizer/rating", async (c) => {
+routes.get("/organizer/rating", async (c) => {
   const user = requireUser(c, "organizer", "admin");
   return c.json(await organizerRating(c.env.DB, user.id));
 });

@@ -1,17 +1,19 @@
 // Web Push subscriptions and the notifications the service worker shows.
 import { isPushEndpoint, vapidPublicKey } from "../push";
-import { app, HttpError, body, requireUser } from "../app";
+import { router, HttpError, body, requireUser } from "../app";
+
+export const routes = router();
 
 // ---------- notifications ----------
 
 
-app.get("/push/key", async (c) => {
+routes.get("/push/key", async (c) => {
   const key = await vapidPublicKey(c.env);
   if (!key) throw new HttpError(404, "Notifications non configurées");
   return c.json({ key });
 });
 
-app.post("/push/subscribe", async (c) => {
+routes.post("/push/subscribe", async (c) => {
   const user = requireUser(c);
   const endpoint = (await body(c)).endpoint;
   if (!isPushEndpoint(endpoint)) throw new HttpError(400, "Abonnement aux notifications invalide");
@@ -27,7 +29,7 @@ app.post("/push/subscribe", async (c) => {
   return c.json({ ok: true });
 });
 
-app.delete("/push/subscribe", async (c) => {
+routes.delete("/push/subscribe", async (c) => {
   const user = requireUser(c);
   const endpoint = (await body(c)).endpoint;
   await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?").bind(String(endpoint ?? ""), user.id).run();
@@ -36,7 +38,7 @@ app.delete("/push/subscribe", async (c) => {
 
 // Called by the service worker when a push arrives: the user's messages of the last 10 minutes.
 // Each phone shows them with their id as tag, so one already on screen is replaced, not repeated.
-app.get("/me/notifications/pending", async (c) => {
+routes.get("/me/notifications/pending", async (c) => {
   const user = requireUser(c);
   const since = new Date(Date.now() - 10 * 60_000).toISOString();
   const { results } = await c.env.DB.prepare(

@@ -275,7 +275,7 @@ export default function Scan() {
         <span className="min-w-0 flex-1">
           {online
             ? list.current
-              ? `Prêt sans réseau : ${list.current.tickets.length} billet${list.current.tickets.length > 1 ? "s" : ""} gardés sur ce téléphone (${hhmm(list.current.saved_at)})`
+              ? `Prêt sans réseau : ${list.current.tickets.length} billet${list.current.tickets.length > 1 ? "s gardés" : " gardé"} sur ce téléphone (${hhmm(list.current.saved_at)})`
               : "Téléchargement de la liste des billets…"
             : list.current
               ? `Hors ligne : vérification avec la liste de ${hhmm(list.current.saved_at)}`

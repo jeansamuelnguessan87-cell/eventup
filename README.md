@@ -130,6 +130,11 @@ Avant chaque nouvelle version sur le Play Store, augmenter `versionCode` dans `a
 - Questions publiques sous chaque événement, réponses de l'organisateur ; notification (et e-mail pour la réponse) à chaque échange
 - Statistiques de présence pour l'organisateur (taux, arrivées par quart d'heure, pic, absents) et activité par semaine dans la console admin
 - Notifications aussi pour la place libérée (liste d'attente) et le rappel de la veille
+- Heure de fin et événements répétés chaque semaine ; filtres « Mes événements » et catégories dans l'agenda
+- Avis après l'événement (note de 1 à 5, commentaire, moyenne de l'organisateur) ; questions signalables, modérées dans la console admin
+- Céder son billet à un ami ; scan à l'entrée sans réseau (liste gardée sur le téléphone, envoi au retour du réseau)
+- Questions, avis et statistiques qui se mettent à jour tout seuls
+- Tests de l'API (`npm test`) lancés par GitHub à chaque pull request
 
 **Bonus déjà en place**
 - Filtres par catégorie et recherche

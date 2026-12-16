@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router";
 import { useAuth } from "../auth";
 import { api } from "../lib";
+import { useLive } from "../live";
 import { Avatar, Button, Icon, inputClass } from "./ui";
 
 type Question = {
@@ -47,11 +48,7 @@ export function Questions({ eventId, organizer, open }: { eventId: number; organ
     [eventId],
   );
 
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 15_000); // new questions and answers appear without reloading
-    return () => clearInterval(t);
-  }, [load]);
+  useLive(load, 5_000); // new questions and answers appear without reloading
 
   // Opened from a notification (#questions): scroll here once loaded.
   useEffect(() => {
@@ -104,7 +101,11 @@ export function Questions({ eventId, organizer, open }: { eventId: number; organ
   return (
     <section id="questions" className="scroll-mt-20">
       <h2 className="mb-2 flex items-center justify-between text-sm font-bold uppercase tracking-wider text-muted">
-        Questions & réponses {list && list.length > 0 && <span className="normal-case">{list.length} question{list.length > 1 ? "s" : ""}</span>}
+        <span className="flex items-center gap-2">
+          Questions & réponses
+          <span className="flex items-center gap-1 text-[10px] normal-case tracking-normal text-emerald-400"><span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />en direct</span>
+        </span>
+        {list && list.length > 0 && <span className="normal-case">{list.length} question{list.length > 1 ? "s" : ""}</span>}
       </h2>
       <div className="flex flex-col gap-3">
         {list?.length === 0 && <p className="rounded-3xl bg-card p-4 text-sm text-muted">Pas encore de question. Une info manque ? Demande à {organizer}.</p>}

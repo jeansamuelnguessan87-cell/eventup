@@ -1,11 +1,13 @@
 // Public events, registrations and tickets, organizer tools and check-in at the entrance.
 import { newTicketCode } from "../auth";
 import { fmtWhen } from "../emails";
-import { type Ctx, CATEGORIES, LISTING_GRACE_MS, app, HttpError, body, str, idParam, me, requireUser, EVENT_SELECT, type EventRow, getEvent, canManage, parseEventInput, promoteWaitlist, origin, mail, sendTicketMail, notify, countAttempts, recordAttempts, requireVerified } from "../app";
+import { type Ctx, CATEGORIES, LISTING_GRACE_MS, router, HttpError, body, str, idParam, me, requireUser, EVENT_SELECT, type EventRow, getEvent, canManage, parseEventInput, promoteWaitlist, origin, mail, sendTicketMail, notify, countAttempts, recordAttempts, requireVerified, isVerified } from "../app";
+
+export const routes = router();
 
 // ---------- events (public) ----------
 
-app.get("/events", async (c) => {
+routes.get("/events", async (c) => {
   const where = ["e.status = 'published'", "e.starts_at >= ?"];
   const params: unknown[] = [new Date(Date.now() - LISTING_GRACE_MS).toISOString()];
   const category = c.req.query("category");
@@ -24,7 +26,7 @@ app.get("/events", async (c) => {
   return c.json({ events: results });
 });
 
-app.get("/events/:id", async (c) => {
+routes.get("/events/:id", async (c) => {
   const ev = await getEvent(c, idParam(c));
   const user = me(c);
   if (ev.status !== "published" && !canManage(user, ev)) {
@@ -51,7 +53,7 @@ app.get("/events/:id", async (c) => {
 
 // ---------- registrations ----------
 
-app.post("/events/:id/register", async (c) => {
+routes.post("/events/:id/register", async (c) => {
   const user = requireUser(c);
   requireVerified(user);
   const ev = await getEvent(c, idParam(c));
@@ -95,7 +97,7 @@ app.post("/events/:id/register", async (c) => {
   return c.json({ status: "waitlist" }, 201);
 });
 
-app.delete("/events/:id/register", async (c) => {
+routes.delete("/events/:id/register", async (c) => {
   const user = requireUser(c);
   const eventId = idParam(c);
   await c.env.DB.prepare("UPDATE registrations SET status = 'cancelled' WHERE user_id = ? AND event_id = ? AND status != 'cancelled'")
@@ -106,7 +108,7 @@ app.delete("/events/:id/register", async (c) => {
 
 // Gives a confirmed ticket to a friend who has an EventUp account, instead of cancelling it.
 // The ticket gets a new code: the old QR code no longer works.
-app.post("/events/:id/register/transfer", async (c) => {
+routes.post("/events/:id/register/transfer", async (c) => {
   const user = requireUser(c);
   const ev = await getEvent(c, idParam(c));
   if (ev.status !== "published") throw new HttpError(409, "Cet événement n'est plus ouvert");
@@ -120,11 +122,11 @@ app.post("/events/:id/register/transfer", async (c) => {
   ).bind(ev.id, user.id).first<{ id: number; checked_in_at: string | null }>();
   if (!reg) throw new HttpError(409, "Tu n'as pas de billet confirmé pour cet événement");
   if (reg.checked_in_at) throw new HttpError(409, "Ce billet a déjà été validé à l'entrée");
-  const friend = await c.env.DB.prepare("SELECT id, name, email, email_verified FROM users WHERE email = ?")
+  const friend = await c.env.DB.prepare("SELECT id, name, email, email_verified_at IS NOT NULL AS email_verified FROM users WHERE email = ?")
     .bind(email).first<{ id: number; name: string; email: string; email_verified: number }>();
   if (!friend) throw new HttpError(404, "Aucun compte EventUp avec cet e-mail : ton ami doit d'abord s'inscrire");
   if (friend.id === user.id) throw new HttpError(400, "C'est ton propre e-mail");
-  if (!friend.email_verified) throw new HttpError(409, `${friend.name} doit d'abord confirmer son adresse e-mail`);
+  if (!isVerified(c, friend.email_verified)) throw new HttpError(409, `${friend.name} doit d'abord confirmer son adresse e-mail`);
   const has = await c.env.DB.prepare("SELECT status FROM registrations WHERE event_id = ? AND user_id = ? AND status != 'cancelled'")
     .bind(ev.id, friend.id).first<{ status: string }>();
   if (has?.status === "confirmed") throw new HttpError(409, `${friend.name} a déjà un billet`);
@@ -156,7 +158,7 @@ app.post("/events/:id/register/transfer", async (c) => {
   return c.json({ ok: true, to: friend.name });
 });
 
-app.get("/me/registrations", async (c) => {
+routes.get("/me/registrations", async (c) => {
   const user = requireUser(c);
   const { results } = await c.env.DB.prepare(
     `SELECT r.id AS registration_id, r.status AS registration_status, r.ticket_code, r.created_at AS registered_at, r.checked_in_at,
@@ -171,7 +173,7 @@ app.get("/me/registrations", async (c) => {
 // ---------- organizer ----------
 
 // repeat_weeks (0 to 12): also creates the same event on the following weeks (club sessions...).
-app.post("/events", async (c) => {
+routes.post("/events", async (c) => {
   const user = requireUser(c, "organizer", "admin");
   const data = await body(c);
   const e = parseEventInput(data);
@@ -190,7 +192,7 @@ app.post("/events", async (c) => {
   return c.json({ event: await getEvent(c, Number(results[0].meta.last_row_id)), created: results.length }, 201);
 });
 
-app.put("/events/:id", async (c) => {
+routes.put("/events/:id", async (c) => {
   const user = requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
   if (!canManage(user, ev)) throw new HttpError(403, "Vous ne pouvez modifier que vos événements");
@@ -206,7 +208,7 @@ app.put("/events/:id", async (c) => {
   return c.json({ event: await getEvent(c, ev.id) });
 });
 
-app.post("/events/:id/cancel", async (c) => {
+routes.post("/events/:id/cancel", async (c) => {
   const user = requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
   if (!canManage(user, ev)) throw new HttpError(403, "Vous ne pouvez annuler que vos événements");
@@ -214,14 +216,14 @@ app.post("/events/:id/cancel", async (c) => {
   return c.json({ event: await getEvent(c, ev.id) });
 });
 
-app.get("/organizer/events", async (c) => {
+routes.get("/organizer/events", async (c) => {
   const user = requireUser(c, "organizer", "admin");
   const { results } = await c.env.DB.prepare(`${EVENT_SELECT} WHERE e.organizer_id = ? AND e.status != 'removed' ORDER BY e.starts_at DESC`)
     .bind(user.id).all();
   return c.json({ events: results });
 });
 
-app.get("/events/:id/attendees", async (c) => {
+routes.get("/events/:id/attendees", async (c) => {
   const user = requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
   if (!canManage(user, ev)) throw new HttpError(403, "Accès refusé");
@@ -234,7 +236,7 @@ app.get("/events/:id/attendees", async (c) => {
 });
 
 // Spreadsheet export of the attendee list (UTF-8 with BOM so Excel shows accents).
-app.get("/events/:id/attendees.csv", async (c) => {
+routes.get("/events/:id/attendees.csv", async (c) => {
   const user = requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
   if (!canManage(user, ev)) throw new HttpError(403, "Accès refusé");
@@ -287,14 +289,14 @@ export async function checkInTicket(c: Ctx, ev: EventRow, rawCode: unknown, at: 
   return { result: "ok" as const, ...holder, checked_in_at: at };
 }
 
-app.post("/events/:id/checkin", async (c) => {
+routes.post("/events/:id/checkin", async (c) => {
   requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
   return c.json(await checkInTicket(c, ev, (await body(c)).code, new Date().toISOString()));
 });
 
 // Offline scanning: the scanner downloads the ticket list before the doors open...
-app.get("/events/:id/checkin-list", async (c) => {
+routes.get("/events/:id/checkin-list", async (c) => {
   requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
   const { results } = await c.env.DB.prepare(
@@ -305,7 +307,7 @@ app.get("/events/:id/checkin-list", async (c) => {
 });
 
 // ...and sends the entries scanned without network once it is back (scan time kept, at most 24 h back).
-app.post("/events/:id/checkin/sync", async (c) => {
+routes.post("/events/:id/checkin/sync", async (c) => {
   requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
   const items = (await body(c)).items;
@@ -326,7 +328,7 @@ app.post("/events/:id/checkin/sync", async (c) => {
 
 // Page opened by the ticket QR code: holder (name, photo) and event. The code itself is the secret,
 // as on a paper ticket; no e-mail is shown. Any organizer can check the ticket in from it.
-app.get("/tickets/:code", async (c) => {
+routes.get("/tickets/:code", async (c) => {
   const code = ticketCode(c.req.param("code"));
   const reg = await c.env.DB.prepare(TICKET_SELECT).bind(code).first<TicketRow>();
   if (!reg) throw new HttpError(404, "Billet introuvable");

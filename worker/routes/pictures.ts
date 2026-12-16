@@ -1,6 +1,8 @@
 // Picture uploads (event images, profile photos).
 import { bodyLimit } from "hono/body-limit";
-import { app, HttpError, idParam, requireUser, countAttempts, recordAttempts } from "../app";
+import { router, HttpError, idParam, requireUser, countAttempts, recordAttempts } from "../app";
+
+export const routes = router();
 
 // ---------- pictures ----------
 
@@ -16,7 +18,7 @@ export function imageType(b: Uint8Array) {
   return null;
 }
 
-app.post(
+routes.post(
   "/uploads",
   bodyLimit({ maxSize: MAX_IMAGE_BYTES, onError: (c) => c.json({ error: "Image trop lourde (1,5 Mo maximum)" }, 413) }),
   async (c) => {
@@ -33,7 +35,7 @@ app.post(
   },
 );
 
-app.get("/images/:id", async (c) => {
+routes.get("/images/:id", async (c) => {
   const row = await c.env.DB.prepare("SELECT content_type, data FROM images WHERE id = ?").bind(idParam(c))
     .first<{ content_type: string; data: ArrayBuffer | number[] }>();
   if (!row) throw new HttpError(404, "Image introuvable");

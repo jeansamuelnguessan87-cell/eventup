@@ -1,7 +1,9 @@
 // Sign up, e-mail confirmation, login (with 2FA), password reset, profile.
 import { getCookie, deleteCookie } from "hono/cookie";
 import { hashPassword, verifyPassword, newToken, sha256 } from "../auth";
-import { type User, type Ctx, SESSION_COOKIE, MAX_FAILED_PER_EMAIL, MAX_FAILED_PER_IP, MAX_SIGNUPS_PER_IP, MAX_VERIFY_MAILS_PER_USER, VERIFY_LINK_HOURS, app, HttpError, body, str, me, requireUser, promoteWaitlist, isLocal, mailConfigured, isVerified, origin, mail, startSession, countAttempts, recordAttempts, requireVerified } from "../app";
+import { type User, type Ctx, SESSION_COOKIE, MAX_FAILED_PER_EMAIL, MAX_FAILED_PER_IP, MAX_SIGNUPS_PER_IP, MAX_VERIFY_MAILS_PER_USER, VERIFY_LINK_HOURS, router, HttpError, body, str, me, requireUser, promoteWaitlist, isLocal, mailConfigured, isVerified, origin, mail, startSession, countAttempts, recordAttempts, requireVerified } from "../app";
+
+export const routes = router();
 
 // ---------- auth ----------
 
@@ -31,7 +33,7 @@ export async function sendVerificationMail(c: Ctx, user: { id: number; name: str
 // Hash checked when the e-mail is unknown, so response time does not reveal which accounts exist.
 export let dummyHash: Promise<string> | null = null;
 
-app.post("/auth/signup", async (c) => {
+routes.post("/auth/signup", async (c) => {
   const ipKey = `signup-ip:${clientIp(c)}`;
   if ((await countAttempts(c, ipKey)) >= MAX_SIGNUPS_PER_IP) {
     throw new HttpError(429, "Trop de comptes créés depuis cette connexion, réessayez dans 15 minutes");
@@ -59,7 +61,7 @@ app.post("/auth/signup", async (c) => {
   return c.json({ user: { id, name, email, role: "student", email_verified: isVerified(c, false), organizer_request: wantsOrganizer ? "pending" : null } }, 201);
 });
 
-app.post("/auth/login", async (c) => {
+routes.post("/auth/login", async (c) => {
   const data = await body(c);
   const email = String(data.email ?? "").trim().toLowerCase();
   const password = String(data.password ?? "");
@@ -141,7 +143,7 @@ export async function getChallenge(c: Ctx, challenge: unknown) {
   return { id, row };
 }
 
-app.post("/auth/login/verify", async (c) => {
+routes.post("/auth/login/verify", async (c) => {
   const data = await body(c);
   const { id, row } = await getChallenge(c, data.challenge);
   const code = String(data.code ?? "").replace(/\s/g, "");
@@ -163,7 +165,7 @@ app.post("/auth/login/verify", async (c) => {
   return c.json({ user: await loginUser(c, user) });
 });
 
-app.post("/auth/login/resend", async (c) => {
+routes.post("/auth/login/resend", async (c) => {
   const { id, row } = await getChallenge(c, (await body(c)).challenge);
   const wait = RESEND_COOLDOWN_S - Math.floor((Date.now() - Date.parse(row.sent_at)) / 1000);
   if (wait > 0) throw new HttpError(429, `Attendez encore ${wait} s avant de renvoyer le code`);
@@ -175,7 +177,7 @@ app.post("/auth/login/resend", async (c) => {
 });
 
 // Turn the two-step login on or off (password asked again).
-app.put("/me/two-factor", async (c) => {
+routes.put("/me/two-factor", async (c) => {
   const user = requireUser(c);
   const data = await body(c);
   const row = await c.env.DB.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<{ password_hash: string }>();
@@ -187,7 +189,7 @@ app.put("/me/two-factor", async (c) => {
   return c.json({ two_factor: enabled });
 });
 
-app.post("/auth/logout", async (c) => {
+routes.post("/auth/logout", async (c) => {
   const token = getCookie(c, SESSION_COOKIE);
   if (token) await c.env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(token)).run();
   deleteCookie(c, SESSION_COOKIE, { path: "/", secure: true });
@@ -199,13 +201,13 @@ export async function organizerRequestStatus(c: Ctx, userId: number) {
   return row?.status ?? null;
 }
 
-app.get("/auth/me", async (c) => {
+routes.get("/auth/me", async (c) => {
   const user = me(c);
   return c.json({ user: user && { ...user, organizer_request: await organizerRequestStatus(c, user.id) } });
 });
 
 // The link from the e-mail. No session needed: it may be opened on another device.
-app.post("/auth/verify-email", async (c) => {
+routes.post("/auth/verify-email", async (c) => {
   const data = await body(c);
   const token = typeof data.token === "string" ? data.token : "";
   const row = token
@@ -221,7 +223,7 @@ app.post("/auth/verify-email", async (c) => {
   return c.json({ ok: true });
 });
 
-app.post("/auth/resend-verification", async (c) => {
+routes.post("/auth/resend-verification", async (c) => {
   const user = requireUser(c);
   if (user.email_verified) return c.json({ ok: true, already_verified: true });
   const key = `verify-mail:${user.id}`;
@@ -238,7 +240,7 @@ app.post("/auth/resend-verification", async (c) => {
 export const RESET_LINK_MINUTES = 60;
 
 // Always answers the same way, so it cannot be used to find out which e-mails have an account.
-app.post("/auth/forgot-password", async (c) => {
+routes.post("/auth/forgot-password", async (c) => {
   const email = String((await body(c)).email ?? "").trim().toLowerCase();
   const ipKey = `forgot-ip:${clientIp(c)}`;
   const emailKey = `forgot-email:${email}`;
@@ -267,7 +269,7 @@ app.post("/auth/forgot-password", async (c) => {
   return c.json({ ok: true });
 });
 
-app.post("/auth/reset-password", async (c) => {
+routes.post("/auth/reset-password", async (c) => {
   const data = await body(c);
   const token = typeof data.token === "string" ? data.token : "";
   const password = typeof data.password === "string" ? data.password : "";
@@ -293,7 +295,7 @@ app.post("/auth/reset-password", async (c) => {
 
 // ----- own account -----
 
-app.put("/me", async (c) => {
+routes.put("/me", async (c) => {
   const user = requireUser(c);
   const name = str((await body(c)).name, "nom", 2, 80);
   await c.env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(name, user.id).run();
@@ -301,7 +303,7 @@ app.put("/me", async (c) => {
 });
 
 // Profile photo: an image this user uploaded (/api/images/<id>), or null to remove it.
-app.put("/me/avatar", async (c) => {
+routes.put("/me/avatar", async (c) => {
   const user = requireUser(c);
   const value = (await body(c)).avatar_url;
   let url: string | null = null;
@@ -315,7 +317,7 @@ app.put("/me/avatar", async (c) => {
   return c.json({ avatar_url: url });
 });
 
-app.put("/me/password", async (c) => {
+routes.put("/me/password", async (c) => {
   const user = requireUser(c);
   const data = await body(c);
   const next = typeof data.new_password === "string" ? data.new_password : "";
@@ -333,7 +335,7 @@ app.put("/me/password", async (c) => {
   return c.json({ ok: true });
 });
 
-app.delete("/me", async (c) => {
+routes.delete("/me", async (c) => {
   const user = requireUser(c);
   if (user.role === "admin") throw new HttpError(403, "Un administrateur ne peut pas supprimer son propre compte");
   const row = await c.env.DB.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<{ password_hash: string }>();
@@ -385,7 +387,7 @@ export async function deleteAccount(c: Ctx, target: { id: number; name: string }
 
 
 // A student asks to become organizer (again after a refusal).
-app.post("/me/organizer-request", async (c) => {
+routes.post("/me/organizer-request", async (c) => {
   const user = requireUser(c, "student");
   requireVerified(user);
   await c.env.DB.prepare(

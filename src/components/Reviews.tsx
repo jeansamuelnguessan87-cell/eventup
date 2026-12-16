@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation } from "react-router";
 import { api } from "../lib";
+import { useLive } from "../live";
 import { Avatar, Button, inputClass } from "./ui";
 
 type Review = { rating: number; comment: string; created_at: string; name: string; avatar_url: string | null; verified: boolean; mine: boolean };
@@ -32,6 +33,7 @@ export function Reviews({ eventId, organizer }: { eventId: number; organizer: st
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState("");
   const [editing, setEditing] = useState(false);
+  const typing = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,16 +42,14 @@ export function Reviews({ eventId, organizer }: { eventId: number; organizer: st
       api<Data>(`/events/${eventId}/reviews`).then((d) => {
         setData(d);
         const mine = d.reviews.find((r) => r.mine);
-        if (mine) {
+        if (mine && !typing.current) {
           setRating(mine.rating);
           setComment(mine.comment);
         }
       }, () => {}),
     [eventId],
   );
-  useEffect(() => {
-    load();
-  }, [load]);
+  useLive(load, 10_000);
   useEffect(() => {
     if (data && hash === "#reviews") document.getElementById("reviews")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [data, hash]);
@@ -65,6 +65,7 @@ export function Reviews({ eventId, organizer }: { eventId: number; organizer: st
     try {
       await api(`/events/${eventId}/review`, { method: "PUT", body: { rating, comment } });
       setEditing(false);
+      typing.current = false;
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -94,12 +95,12 @@ export function Reviews({ eventId, organizer }: { eventId: number; organizer: st
           <p className="text-sm font-bold">{mine ? "Modifier ton avis" : "Tu y étais : donne ton avis"}</p>
           <div className="flex gap-1" role="radiogroup" aria-label="Note">
             {[1, 2, 3, 4, 5].map((i) => (
-              <button key={i} type="button" role="radio" aria-checked={rating === i} aria-label={`${i} sur 5`} onClick={() => setRating(i)} className={`text-3xl leading-none ${i <= rating ? "text-amber-400" : "text-white/20"}`}>
+              <button key={i} type="button" role="radio" aria-checked={rating === i} aria-label={`${i} sur 5`} onClick={() => { typing.current = true; setRating(i); }} className={`text-3xl leading-none ${i <= rating ? "text-amber-400" : "text-white/20"}`}>
                 ★
               </button>
             ))}
           </div>
-          <textarea className={`${inputClass} min-h-16`} maxLength={600} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Un commentaire ? (facultatif, public)" />
+          <textarea className={`${inputClass} min-h-16`} maxLength={600} value={comment} onChange={(e) => { typing.current = true; setComment(e.target.value); }} placeholder="Un commentaire ? (facultatif, public)" />
           {error && <p className="text-sm text-red-400">{error}</p>}
           <Button type="submit" loading={busy} className="self-start px-4 py-2">Publier mon avis</Button>
         </form>

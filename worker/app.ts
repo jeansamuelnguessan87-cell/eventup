@@ -36,16 +36,13 @@ export const MAX_SIGNUPS_PER_IP = 10;
 export const MAX_VERIFY_MAILS_PER_USER = 3;
 export const VERIFY_LINK_HOURS = 24;
 
-export const app = new Hono<AppEnv>().basePath("/api");
-
-app.use("*", secureHeaders());
 export const tooLarge = (c: Context) => c.json({ error: "Requête trop volumineuse" }, 413);
 export const jsonLimit = bodyLimit({ maxSize: 32 * 1024, onError: tooLarge });
 // Picture uploads get their own, larger limit (see POST /uploads).
-app.use("*", (c, next) => (c.req.path === "/api/uploads" ? next() : jsonLimit(c, next)));
+const sizeLimit: MiddlewareHandler<AppEnv> = (c, next) => (c.req.path === "/api/uploads" ? next() : jsonLimit(c, next));
 
 // Rejects state-changing requests sent from another site (CSRF), on top of the SameSite cookie.
-app.use("*", async (c, next) => {
+const sameSiteOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
     const origin = c.req.header("Origin");
     const site = c.req.header("Sec-Fetch-Site");
@@ -55,7 +52,7 @@ app.use("*", async (c, next) => {
     }
   }
   await next();
-});
+};
 
 // ---------- helpers ----------
 
@@ -65,11 +62,8 @@ export class HttpError extends Error {
   }
 }
 
-app.onError((err, c) => {
-  if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
-  console.error(err);
-  return c.json({ error: "Erreur serveur" }, 500);
-});
+// Each file in worker/routes/ builds its own router on top of this one.
+export const router = () => new Hono<AppEnv>();
 
 export async function body(c: Ctx): Promise<Record<string, unknown>> {
   try {
@@ -230,7 +224,22 @@ export const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("user", user);
   await next();
 };
-app.use("*", loadUser);
+
+// The API: middleware, then the routers of worker/routes/ (see index.ts).
+export function createApp() {
+  const app = new Hono<AppEnv>().basePath("/api");
+  app.use("*", secureHeaders());
+  app.use("*", sizeLimit);
+  app.use("*", sameSiteOnly);
+  app.use("*", loadUser);
+  app.onError((err, c) => {
+    if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
+    console.error(err);
+    return c.json({ error: "Erreur serveur" }, 500);
+  });
+  app.notFound((c) => c.json({ error: "Route inconnue" }, 404));
+  return app;
+}
 
 export async function startSession(c: Ctx, userId: number) {
   const token = newToken();
