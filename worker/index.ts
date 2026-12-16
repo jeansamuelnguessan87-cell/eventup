@@ -1,10 +1,19 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { secureHeaders } from "hono/secure-headers";
+import { bodyLimit } from "hono/body-limit";
 import { hashPassword, verifyPassword, newToken, sha256, newTicketCode } from "./auth";
+import { sendMail } from "./mail";
 
 type Role = "student" | "organizer" | "admin";
-type User = { id: number; name: string; email: string; role: Role };
-type AppEnv = { Bindings: { DB: D1Database }; Variables: { user: User | null } };
+type User = { id: number; name: string; email: string; role: Role; email_verified: boolean };
+type Bindings = {
+  DB: D1Database;
+  // Gmail account used to send mail (secrets): SMTP_PASS is a Google "app password".
+  SMTP_USER?: string;
+  SMTP_PASS?: string;
+};
+type AppEnv = { Bindings: Bindings; Variables: { user: User | null } };
 type Ctx = Context<AppEnv>;
 
 const SESSION_COOKIE = "eu_session";
@@ -13,12 +22,36 @@ const CATEGORIES = ["party", "talk", "sport", "workshop", "outing", "tournament"
 // Events stay listed for a few hours after they start.
 const LISTING_GRACE_MS = 6 * 60 * 60 * 1000;
 
+// Brute-force protection: failed logins per e-mail and per IP, signups per IP.
+const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+const MAX_FAILED_PER_EMAIL = 8;
+const MAX_FAILED_PER_IP = 30;
+const MAX_SIGNUPS_PER_IP = 10;
+const MAX_VERIFY_MAILS_PER_USER = 3;
+const VERIFY_LINK_HOURS = 24;
+
 const app = new Hono<AppEnv>().basePath("/api");
+
+app.use("*", secureHeaders());
+app.use("*", bodyLimit({ maxSize: 32 * 1024, onError: (c) => c.json({ error: "Requête trop volumineuse" }, 413) }));
+
+// Rejects state-changing requests sent from another site (CSRF), on top of the SameSite cookie.
+app.use("*", async (c, next) => {
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+    const origin = c.req.header("Origin");
+    const site = c.req.header("Sec-Fetch-Site");
+    const host = new URL(c.req.url).host;
+    if ((origin && new URL(origin).host !== host) || (site && site !== "same-origin" && site !== "none")) {
+      return c.json({ error: "Requête refusée" }, 403);
+    }
+  }
+  await next();
+});
 
 // ---------- helpers ----------
 
 class HttpError extends Error {
-  constructor(public status: 400 | 401 | 403 | 404 | 409, message: string) {
+  constructor(public status: 400 | 401 | 403 | 404 | 409 | 429, message: string) {
     super(message);
   }
 }
@@ -116,14 +149,22 @@ async function promoteWaitlist(c: Ctx, eventId: number) {
 
 // ---------- session ----------
 
+// E-mail confirmation is enforced once Gmail is configured (SMTP secrets), and always in local development
+// (links are printed in the terminal). Until then, production accounts are not blocked by a mail that cannot be sent.
+const isLocal = (c: Ctx) => ["localhost", "127.0.0.1"].includes(new URL(c.req.url).hostname);
+const mailConfigured = (c: Ctx) => Boolean(c.env.SMTP_USER && c.env.SMTP_PASS);
+const isVerified = (c: Ctx, verifiedInDb: unknown) => Boolean(verifiedInDb) || !(mailConfigured(c) || isLocal(c));
+
 const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   const token = getCookie(c, SESSION_COOKIE);
   let user: User | null = null;
   if (token) {
     user = await c.env.DB.prepare(
-      `SELECT u.id, u.name, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT u.id, u.name, u.email, u.role, u.email_verified_at IS NOT NULL AS email_verified
+       FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
     ).bind(await sha256(token), new Date().toISOString()).first<User>();
+    if (user) user.email_verified = isVerified(c, user.email_verified);
   }
   c.set("user", user);
   await next();
@@ -132,44 +173,124 @@ app.use("*", loadUser);
 
 async function startSession(c: Ctx, userId: number) {
   const token = newToken();
-  const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000);
-  await c.env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
-    .bind(await sha256(token), userId, expires.toISOString()).run();
+  const now = new Date();
+  const expires = new Date(now.getTime() + SESSION_DAYS * 86_400_000);
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now.toISOString()),
+    c.env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+      .bind(await sha256(token), userId, expires.toISOString()),
+  ]);
   setCookie(c, SESSION_COOKIE, token, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", expires });
 }
 
 // ---------- auth ----------
 
+const clientIp = (c: Ctx) => c.req.header("CF-Connecting-IP") ?? "local";
+
+async function countAttempts(c: Ctx, key: string) {
+  const since = new Date(Date.now() - ATTEMPT_WINDOW_MS).toISOString();
+  const row = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM auth_attempts WHERE key = ? AND created_at > ?")
+    .bind(key, since).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+async function recordAttempts(c: Ctx, ...keys: string[]) {
+  const now = new Date();
+  const since = new Date(now.getTime() - ATTEMPT_WINDOW_MS).toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM auth_attempts WHERE created_at < ?").bind(since),
+    ...keys.map((k) => c.env.DB.prepare("INSERT INTO auth_attempts (key, created_at) VALUES (?, ?)").bind(k, now.toISOString())),
+  ]);
+}
+
+// Sends a one-time confirmation link. Mail goes out after the response (waitUntil) so signup stays fast.
+async function sendVerificationMail(c: Ctx, user: { id: number; name: string; email: string }) {
+  const token = newToken();
+  const now = new Date();
+  const expires = new Date(now.getTime() + VERIFY_LINK_HOURS * 3_600_000);
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM email_tokens WHERE user_id = ? OR expires_at < ?").bind(user.id, now.toISOString()),
+    c.env.DB.prepare("INSERT INTO email_tokens (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+      .bind(await sha256(token), user.id, expires.toISOString()),
+  ]);
+  const link = `${new URL(c.req.url).origin}/verify-email?token=${token}`;
+  const { SMTP_USER, SMTP_PASS } = c.env;
+  if (!SMTP_USER || !SMTP_PASS) {
+    // Without Gmail credentials nothing is sent; locally the link is printed in the terminal instead.
+    if (isLocal(c)) console.log(`[mail disabled] confirmation link for ${user.email}: ${link}`);
+    return;
+  }
+  const safeName = user.name.replace(/[<>&"]/g, "");
+  const job = sendMail(
+    { host: "smtp.gmail.com", port: 465, user: SMTP_USER, pass: SMTP_PASS, fromName: "EventUp" },
+    {
+      to: user.email,
+      subject: "Confirme ton adresse e-mail EventUp",
+      text: `Salut ${user.name},\n\nConfirme ton adresse e-mail pour pouvoir t'inscrire aux événements :\n${link}\n\nCe lien est valable ${VERIFY_LINK_HOURS} h. Si tu n'as pas créé de compte EventUp, ignore ce message.`,
+      html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#111">
+<h1 style="font-size:22px">Event<span style="color:#ff5a36">Up</span></h1>
+<p>Salut ${safeName},</p>
+<p>Confirme ton adresse e-mail pour pouvoir t'inscrire aux événements.</p>
+<p><a href="${link}" style="display:inline-block;background:#ff5a36;color:#fff;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">Confirmer mon adresse</a></p>
+<p style="color:#666;font-size:13px">Ce lien est valable ${VERIFY_LINK_HOURS} h. Si tu n'as pas créé de compte EventUp, ignore ce message.</p>
+</div>`,
+    },
+  ).catch((err) => console.error("verification mail failed:", err instanceof Error ? err.message : err));
+  c.executionCtx.waitUntil(job);
+}
+
+// Hash checked when the e-mail is unknown, so response time does not reveal which accounts exist.
+let dummyHash: Promise<string> | null = null;
+
 app.post("/auth/signup", async (c) => {
+  const ipKey = `signup-ip:${clientIp(c)}`;
+  if ((await countAttempts(c, ipKey)) >= MAX_SIGNUPS_PER_IP) {
+    throw new HttpError(429, "Trop de comptes créés depuis cette connexion, réessayez dans 15 minutes");
+  }
   const data = await body(c);
   const name = str(data.name, "nom", 2, 80);
   const email = str(data.email, "e-mail", 5, 120).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "E-mail invalide");
   const password = typeof data.password === "string" ? data.password : "";
   if (password.length < 8) throw new HttpError(400, "Mot de passe : 8 caractères minimum");
-  const role: Role = data.role === "organizer" ? "organizer" : "student";
+  // Everyone starts as a student: organizer status needs an admin's approval.
+  const wantsOrganizer = data.role === "organizer";
 
   const exists = await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first();
   if (exists) throw new HttpError(409, "Un compte existe déjà avec cet e-mail");
-  const res = await c.env.DB.prepare("INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)")
-    .bind(name, email, await hashPassword(password), role).run();
+  const res = await c.env.DB.prepare("INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, 'student')")
+    .bind(name, email, await hashPassword(password)).run();
   const id = Number(res.meta.last_row_id);
+  if (wantsOrganizer) {
+    await c.env.DB.prepare("INSERT INTO organizer_requests (user_id) VALUES (?)").bind(id).run();
+  }
+  await recordAttempts(c, ipKey);
   await startSession(c, id);
-  return c.json({ user: { id, name, email, role } }, 201);
+  await sendVerificationMail(c, { id, name, email });
+  return c.json({ user: { id, name, email, role: "student", email_verified: isVerified(c, false), organizer_request: wantsOrganizer ? "pending" : null } }, 201);
 });
 
 app.post("/auth/login", async (c) => {
   const data = await body(c);
   const email = String(data.email ?? "").trim().toLowerCase();
   const password = String(data.password ?? "");
-  const row = await c.env.DB.prepare("SELECT id, name, email, role, password_hash FROM users WHERE email = ?")
+  const emailKey = `login-email:${email}`;
+  const ipKey = `login-ip:${clientIp(c)}`;
+  if ((await countAttempts(c, emailKey)) >= MAX_FAILED_PER_EMAIL || (await countAttempts(c, ipKey)) >= MAX_FAILED_PER_IP) {
+    throw new HttpError(429, "Trop de tentatives, réessayez dans 15 minutes");
+  }
+  const row = await c.env.DB.prepare("SELECT id, name, email, role, email_verified_at IS NOT NULL AS email_verified, password_hash FROM users WHERE email = ?")
     .bind(email).first<User & { password_hash: string }>();
-  if (!row || !(await verifyPassword(password, row.password_hash))) {
+  dummyHash ??= hashPassword("timing-equalizer");
+  const valid = await verifyPassword(password, row?.password_hash ?? (await dummyHash));
+  if (!row || !valid) {
+    await recordAttempts(c, emailKey, ipKey);
     throw new HttpError(401, "E-mail ou mot de passe incorrect");
   }
+  await c.env.DB.prepare("DELETE FROM auth_attempts WHERE key = ?").bind(emailKey).run();
   await startSession(c, row.id);
   const { password_hash: _, ...user } = row;
-  return c.json({ user });
+  return c.json({ user: { ...user, email_verified: isVerified(c, user.email_verified), organizer_request: await organizerRequestStatus(c, row.id) } });
 });
 
 app.post("/auth/logout", async (c) => {
@@ -179,7 +300,59 @@ app.post("/auth/logout", async (c) => {
   return c.json({ ok: true });
 });
 
-app.get("/auth/me", (c) => c.json({ user: me(c) }));
+async function organizerRequestStatus(c: Ctx, userId: number) {
+  const row = await c.env.DB.prepare("SELECT status FROM organizer_requests WHERE user_id = ?").bind(userId).first<{ status: string }>();
+  return row?.status ?? null;
+}
+
+app.get("/auth/me", async (c) => {
+  const user = me(c);
+  return c.json({ user: user && { ...user, organizer_request: await organizerRequestStatus(c, user.id) } });
+});
+
+// The link from the e-mail. No session needed: it may be opened on another device.
+app.post("/auth/verify-email", async (c) => {
+  const data = await body(c);
+  const token = typeof data.token === "string" ? data.token : "";
+  const row = token
+    ? await c.env.DB.prepare("SELECT user_id FROM email_tokens WHERE token_hash = ? AND expires_at > ?")
+        .bind(await sha256(token), new Date().toISOString()).first<{ user_id: number }>()
+    : null;
+  if (!row) throw new HttpError(400, "Lien invalide ou expiré. Demande un nouveau lien depuis ton profil.");
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ? AND email_verified_at IS NULL")
+      .bind(new Date().toISOString(), row.user_id),
+    c.env.DB.prepare("DELETE FROM email_tokens WHERE user_id = ?").bind(row.user_id),
+  ]);
+  return c.json({ ok: true });
+});
+
+app.post("/auth/resend-verification", async (c) => {
+  const user = requireUser(c);
+  if (user.email_verified) return c.json({ ok: true, already_verified: true });
+  const key = `verify-mail:${user.id}`;
+  if ((await countAttempts(c, key)) >= MAX_VERIFY_MAILS_PER_USER) {
+    throw new HttpError(429, "Trop d'e-mails envoyés, réessaie dans 15 minutes");
+  }
+  await recordAttempts(c, key);
+  await sendVerificationMail(c, user);
+  return c.json({ ok: true });
+});
+
+function requireVerified(user: User) {
+  if (!user.email_verified) throw new HttpError(403, "Confirme d'abord ton adresse e-mail (lien envoyé par e-mail)");
+}
+
+// A student asks to become organizer (again after a refusal).
+app.post("/me/organizer-request", async (c) => {
+  const user = requireUser(c, "student");
+  requireVerified(user);
+  await c.env.DB.prepare(
+    `INSERT INTO organizer_requests (user_id, status, created_at) VALUES (?1, 'pending', ?2)
+     ON CONFLICT (user_id) DO UPDATE SET status = 'pending', created_at = ?2, decided_at = NULL WHERE status != 'pending'`,
+  ).bind(user.id, new Date().toISOString()).run();
+  return c.json({ organizer_request: "pending" }, 201);
+});
 
 // ---------- events (public) ----------
 
@@ -227,6 +400,7 @@ app.get("/events/:id", async (c) => {
 
 app.post("/events/:id/register", async (c) => {
   const user = requireUser(c);
+  requireVerified(user);
   const ev = await getEvent(c, idParam(c));
   if (ev.status !== "published") throw new HttpError(409, "Cet événement n'est plus ouvert aux inscriptions");
 
@@ -358,10 +532,53 @@ app.get("/admin/stats", async (c) => {
   requireUser(c, "admin");
   const row = await c.env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM users) AS users,
+            (SELECT COUNT(*) FROM organizer_requests WHERE status = 'pending') AS pending_organizers,
             (SELECT COUNT(*) FROM events WHERE status = 'published') AS published_events,
             (SELECT COUNT(*) FROM registrations WHERE status = 'confirmed') AS confirmed_registrations`,
   ).first();
   return c.json({ stats: row });
+});
+
+app.get("/admin/users", async (c) => {
+  requireUser(c, "admin");
+  const { results } = await c.env.DB.prepare(
+    `SELECT u.id, u.name, u.email, u.role, u.created_at, u.email_verified_at IS NOT NULL AS email_verified,
+            r.status AS organizer_request, r.created_at AS requested_at,
+            (SELECT COUNT(*) FROM events e WHERE e.organizer_id = u.id AND e.status != 'removed') AS events_count
+     FROM users u LEFT JOIN organizer_requests r ON r.user_id = u.id
+     ORDER BY (r.status = 'pending') DESC, u.created_at DESC`,
+  ).all();
+  return c.json({ users: results });
+});
+
+// Promote a student to organizer or back. Admin accounts cannot be changed here.
+app.put("/admin/users/:id/role", async (c) => {
+  const admin = requireUser(c, "admin");
+  const id = idParam(c);
+  const role = (await body(c)).role;
+  if (role !== "student" && role !== "organizer") throw new HttpError(400, "Rôle invalide");
+  const target = await c.env.DB.prepare("SELECT role FROM users WHERE id = ?").bind(id).first<{ role: Role }>();
+  if (!target) throw new HttpError(404, "Utilisateur introuvable");
+  if (target.role === "admin" || id === admin.id) throw new HttpError(403, "Impossible de modifier un administrateur");
+  const now = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET role = ? WHERE id = ?").bind(role, id),
+    role === "organizer"
+      ? c.env.DB.prepare(
+          `INSERT INTO organizer_requests (user_id, status, decided_at) VALUES (?1, 'approved', ?2)
+           ON CONFLICT (user_id) DO UPDATE SET status = 'approved', decided_at = ?2`,
+        ).bind(id, now)
+      : c.env.DB.prepare("DELETE FROM organizer_requests WHERE user_id = ?").bind(id),
+  ]);
+  return c.json({ ok: true });
+});
+
+app.post("/admin/users/:id/reject-organizer", async (c) => {
+  requireUser(c, "admin");
+  const id = idParam(c);
+  await c.env.DB.prepare("UPDATE organizer_requests SET status = 'rejected', decided_at = ? WHERE user_id = ? AND status = 'pending'")
+    .bind(new Date().toISOString(), id).run();
+  return c.json({ ok: true });
 });
 
 app.delete("/admin/events/:id", async (c) => {

@@ -159,3 +159,7 @@ vite.config.ts.timestamp-*
 # Cloudflare / Wrangler local state
 .wrangler/
 .dev.vars
+
+# Production demo passwords (scripts/set-prod-passwords.mjs)
+*.local.sql
+*.local.md

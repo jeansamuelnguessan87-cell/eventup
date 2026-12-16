@@ -13,7 +13,8 @@
     "seed:gen": "node scripts/gen-seed.mjs",
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json",
     "icons:gen": "node scripts/gen-icons.mjs",
-    "db:reset:local": "wrangler d1 execute eventup-db --local --file=db/reset.sql && npm run db:local"
+    "db:reset:local": "wrangler d1 execute eventup-db --local --file=db/reset.sql && npm run db:local",
+    "db:prod-passwords": "node scripts/set-prod-passwords.mjs && wrangler d1 execute eventup-db --remote --file=db/prod-passwords.local.sql"
   },
   "dependencies": {
     "hono": "^5.0.3",

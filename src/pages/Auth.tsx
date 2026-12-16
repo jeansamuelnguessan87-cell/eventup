@@ -4,13 +4,18 @@ import { useAuth } from "../auth";
 import { Button, ErrorNote, Field, Logo, Page, inputClass } from "../components/ui";
 import { api, type Role, type User } from "../lib";
 
-// Demo accounts from db/seed.sql, shown so the jury can switch profiles in one tap.
-const DEMO_PASSWORD = "eventup2026";
-const DEMO_ACCOUNTS: { label: string; email: string }[] = [
-  { label: "Étudiant", email: "etudiant@eventup.test" },
-  { label: "Organisateur", email: "orga@eventup.test" },
-  { label: "Admin", email: "admin@eventup.test" },
-];
+// One-tap demo logins, local development only: the production build drops this block,
+// so no password ships in the public JavaScript.
+const DEMO = import.meta.env.DEV
+  ? {
+      password: "eventup2026",
+      accounts: [
+        { label: "Étudiant", email: "etudiant@eventup.test" },
+        { label: "Organisateur", email: "orga@eventup.test" },
+        { label: "Admin", email: "admin@eventup.test" },
+      ],
+    }
+  : null;
 
 function useAfterLogin() {
   const [params] = useSearchParams();
@@ -19,7 +24,8 @@ function useAfterLogin() {
   const next = params.get("next");
   return (user: User) => {
     setUser(user);
-    const fallback = user.role === "admin" ? "/admin" : user.role === "organizer" ? "/organizer" : "/";
+    const fallback =
+      user.role === "admin" ? "/admin" : user.role === "organizer" ? "/organizer" : user.organizer_request === "pending" ? "/profile" : "/";
     navigate(next && next.startsWith("/") && !next.startsWith("//") ? next : fallback, { replace: true });
   };
 }
@@ -84,16 +90,18 @@ export function Login() {
         </Link>
       </p>
 
-      <div className="mt-10 rounded-3xl border border-line p-4">
-        <p className="text-xs font-bold uppercase tracking-wider text-muted">Comptes de démo</p>
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          {DEMO_ACCOUNTS.map((a) => (
-            <Button key={a.email} variant="ghost" className="px-2" loading={busy === a.email} onClick={() => login(a.email, DEMO_PASSWORD, a.email)}>
-              {a.label}
-            </Button>
-          ))}
+      {DEMO && (
+        <div className="mt-10 rounded-3xl border border-line p-4">
+          <p className="text-xs font-bold uppercase tracking-wider text-muted">Comptes de démo (local)</p>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {DEMO.accounts.map((a) => (
+              <Button key={a.email} variant="ghost" className="px-2" loading={busy === a.email} onClick={() => login(a.email, DEMO.password, a.email)}>
+                {a.label}
+              </Button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </AuthShell>
   );
 }
@@ -135,6 +143,11 @@ export function Signup() {
             </button>
           ))}
         </div>
+        {form.role === "organizer" && (
+          <p className="rounded-2xl bg-accent-soft px-4 py-3 text-sm text-white/90">
+            Votre compte sera créé tout de suite. La création d'événements sera activée dès qu'un administrateur aura validé votre demande.
+          </p>
+        )}
         <Field label={form.role === "organizer" ? "Nom (ou nom de l'asso)" : "Prénom et nom"}>
           <input className={inputClass} required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoComplete="name" />
         </Field>

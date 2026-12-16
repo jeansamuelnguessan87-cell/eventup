@@ -5,6 +5,7 @@ type AuthState = {
   user: User | null;
   loading: boolean;
   setUser: (u: User | null) => void;
+  refresh: () => Promise<void>;
   logout: () => Promise<void>;
 };
 
@@ -14,19 +15,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    api<{ user: User | null }>("/auth/me")
-      .then((r) => setUser(r.user))
-      .catch(() => setUser(null))
-      .finally(() => setLoading(false));
+  const refresh = useCallback(async () => {
+    const r = await api<{ user: User | null }>("/auth/me").catch(() => ({ user: null }));
+    setUser(r.user);
   }, []);
+
+  useEffect(() => {
+    refresh().finally(() => setLoading(false));
+  }, [refresh]);
 
   const logout = useCallback(async () => {
     await api("/auth/logout", { method: "POST" }).catch(() => {});
     setUser(null);
   }, []);
 
-  return <AuthContext.Provider value={{ user, loading, setUser, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, loading, setUser, refresh, logout }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

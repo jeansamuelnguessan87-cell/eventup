@@ -10,15 +10,18 @@ import EventForm from "./pages/EventForm";
 import Attendees from "./pages/Attendees";
 import Admin from "./pages/Admin";
 import NotFound from "./pages/NotFound";
+import VerifyEmail, { VerifyEmailBanner } from "./pages/VerifyEmail";
 
 export default function App() {
   return (
     <>
+      <VerifyEmailBanner />
       <Routes>
         <Route path="/" element={<Explore />} />
         <Route path="/events/:id" element={<EventDetail />} />
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
+        <Route path="/verify-email" element={<VerifyEmail />} />
         <Route path="/tickets" element={<RequireRole><Tickets /></RequireRole>} />
         <Route path="/profile" element={<RequireRole><Profile /></RequireRole>} />
         <Route path="/organizer" element={<RequireRole roles={["organizer", "admin"]}><Organizer /></RequireRole>} />
