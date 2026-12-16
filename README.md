@@ -65,7 +65,8 @@ npx wrangler secret put SMTP_USER     # l'adresse Gmail
 npx wrangler secret put SMTP_PASS     # le mot de passe d'application (16 lettres, sans espaces)
 ```
 
-Sans ces secrets (en local par exemple), aucun e-mail n'est envoyé : le lien s'affiche dans le terminal du serveur.
+Tant que ces secrets ne sont pas définis en ligne, la confirmation n'est pas exigée (sinon personne ne pourrait s'inscrire) ;
+elle s'active dès la seconde commande, sans redéployer. En local, elle est toujours exigée et le lien s'affiche dans le terminal du serveur.
 Pour tester l'envoi réel en local, mettre `SMTP_USER=...` et `SMTP_PASS=...` dans `.dev.vars` (ignoré par git).
 Les comptes de démo sont déjà confirmés.
 

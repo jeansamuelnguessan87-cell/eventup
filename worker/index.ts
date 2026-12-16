@@ -149,6 +149,12 @@ async function promoteWaitlist(c: Ctx, eventId: number) {
 
 // ---------- session ----------
 
+// E-mail confirmation is enforced once Gmail is configured (SMTP secrets), and always in local development
+// (links are printed in the terminal). Until then, production accounts are not blocked by a mail that cannot be sent.
+const isLocal = (c: Ctx) => ["localhost", "127.0.0.1"].includes(new URL(c.req.url).hostname);
+const mailConfigured = (c: Ctx) => Boolean(c.env.SMTP_USER && c.env.SMTP_PASS);
+const isVerified = (c: Ctx, verifiedInDb: unknown) => Boolean(verifiedInDb) || !(mailConfigured(c) || isLocal(c));
+
 const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   const token = getCookie(c, SESSION_COOKIE);
   let user: User | null = null;
@@ -158,7 +164,7 @@ const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
     ).bind(await sha256(token), new Date().toISOString()).first<User>();
-    if (user) user.email_verified = Boolean(user.email_verified);
+    if (user) user.email_verified = isVerified(c, user.email_verified);
   }
   c.set("user", user);
   await next();
@@ -210,8 +216,8 @@ async function sendVerificationMail(c: Ctx, user: { id: number; name: string; em
   const link = `${new URL(c.req.url).origin}/verify-email?token=${token}`;
   const { SMTP_USER, SMTP_PASS } = c.env;
   if (!SMTP_USER || !SMTP_PASS) {
-    // Local development without Gmail credentials: the link is only printed in the server log.
-    console.log(`[mail disabled] confirmation link for ${user.email}: ${link}`);
+    // Without Gmail credentials nothing is sent; locally the link is printed in the terminal instead.
+    if (isLocal(c)) console.log(`[mail disabled] confirmation link for ${user.email}: ${link}`);
     return;
   }
   const safeName = user.name.replace(/[<>&"]/g, "");
@@ -261,7 +267,7 @@ app.post("/auth/signup", async (c) => {
   await recordAttempts(c, ipKey);
   await startSession(c, id);
   await sendVerificationMail(c, { id, name, email });
-  return c.json({ user: { id, name, email, role: "student", email_verified: false, organizer_request: wantsOrganizer ? "pending" : null } }, 201);
+  return c.json({ user: { id, name, email, role: "student", email_verified: isVerified(c, false), organizer_request: wantsOrganizer ? "pending" : null } }, 201);
 });
 
 app.post("/auth/login", async (c) => {
@@ -284,7 +290,7 @@ app.post("/auth/login", async (c) => {
   await c.env.DB.prepare("DELETE FROM auth_attempts WHERE key = ?").bind(emailKey).run();
   await startSession(c, row.id);
   const { password_hash: _, ...user } = row;
-  return c.json({ user: { ...user, email_verified: Boolean(user.email_verified), organizer_request: await organizerRequestStatus(c, row.id) } });
+  return c.json({ user: { ...user, email_verified: isVerified(c, user.email_verified), organizer_request: await organizerRequestStatus(c, row.id) } });
 });
 
 app.post("/auth/logout", async (c) => {
