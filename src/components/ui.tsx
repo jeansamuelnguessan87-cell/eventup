@@ -40,7 +40,7 @@ export function Page({ children, className = "" }: { children: ReactNode; classN
 export function Logo({ className = "text-2xl" }: { className?: string }) {
   return (
     <span className={`font-black tracking-tight ${className}`}>
-      Event<span className="text-accent">Up</span>
+      Event<span className="text-brand">Up</span>
     </span>
   );
 }
@@ -98,7 +98,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primar
 
 export function Button({ variant = "primary", loading, className = "", children, disabled, ...rest }: ButtonProps) {
   const styles = {
-    primary: "bg-accent text-white hover:brightness-110",
+    primary: "bg-brand text-white shadow-lg shadow-hot/20 hover:brightness-110",
     ghost: "bg-raised text-white hover:bg-line",
     danger: "bg-red-500/15 text-red-400 hover:bg-red-500/25",
   }[variant];
@@ -106,7 +106,7 @@ export function Button({ variant = "primary", loading, className = "", children,
     <button
       {...rest}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center gap-2 rounded-full px-5 py-3 text-sm font-bold transition active:scale-[0.98] disabled:opacity-50 ${styles} ${className}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold transition active:scale-[0.98] disabled:opacity-50 ${styles} ${className}`}
     >
       {loading ? <span className="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : children}
     </button>
@@ -189,7 +189,7 @@ export function PlacesInfo({ event, bar = true }: { event: Pick<EventItem, "capa
     <div className="flex flex-col gap-1.5">
       {bar && (
         <div className="h-1.5 overflow-hidden rounded-full bg-line">
-          <div className={`h-full rounded-full ${left === 0 ? "bg-red-500" : "bg-accent"}`} style={{ width: `${ratio * 100}%` }} />
+          <div className={`h-full rounded-full ${left === 0 ? "bg-red-500" : "bg-brand"}`} style={{ width: `${ratio * 100}%` }} />
         </div>
       )}
       <div className="flex justify-between text-xs font-semibold">
