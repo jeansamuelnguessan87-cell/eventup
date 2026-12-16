@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { Button, Empty, ErrorNote, Icon, Page, PlacesInfo, Spinner } from "../components/ui";
+import { Avatar, Button, Empty, ErrorNote, Icon, Page, PlacesInfo, Spinner } from "../components/ui";
 import { api, fmtLong, fmtTime, type EventItem } from "../lib";
 import { STATUS_LABEL } from "./Organizer";
 
@@ -8,6 +8,7 @@ type Attendee = {
   id: number;
   status: "confirmed" | "waitlist";
   ticket_code: string;
+  avatar_url: string | null;
   created_at: string;
   checked_in_at: string | null;
   name: string;
@@ -86,7 +87,7 @@ function List({ rows }: { rows: Attendee[] }) {
     <div className="overflow-hidden rounded-3xl bg-card">
       {rows.map((a) => (
         <div key={a.id} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-0">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-raised text-sm font-black">{a.name.charAt(0).toUpperCase()}</div>
+          <Avatar name={a.name} url={a.avatar_url} />
           <div className="min-w-0 flex-1">
             <p className="truncate font-bold">{a.name}</p>
             <p className="truncate text-xs text-muted">{a.email}</p>

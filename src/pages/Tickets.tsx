@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import QRCode from "qrcode";
-import { Empty, ErrorNote, EventCard, EventImage, Icon, Page, Spinner, Button } from "../components/ui";
+import { useAuth } from "../auth";
+import { Avatar, Empty, ErrorNote, EventCard, EventImage, Icon, Page, Spinner, Button } from "../components/ui";
 import { api, fmtLong, fmtTime, type Category, type EventItem } from "../lib";
 
 type TicketRow = {
@@ -76,13 +77,14 @@ export default function Tickets() {
 }
 
 function Ticket({ row }: { row: TicketRow }) {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [qr, setQr] = useState<string | null>(null);
   const valid = row.registration_status === "confirmed" && row.status === "published";
 
   useEffect(() => {
     if (open && !qr) {
-      QRCode.toDataURL(`EVENTUP:${row.id}:${row.ticket_code}`, { width: 480, margin: 1, color: { dark: "#000033", light: "#ffffff" } }).then(setQr);
+      QRCode.toDataURL(`${location.origin}/t/${row.ticket_code}`, { width: 480, margin: 1, color: { dark: "#000033", light: "#ffffff" } }).then(setQr);
     }
   }, [open, qr, row]);
 
@@ -113,6 +115,15 @@ function Ticket({ row }: { row: TicketRow }) {
       </div>
       {open && valid && (
         <div className="flex flex-col items-center gap-2 px-4 pb-6">
+          {user && (
+            <div className="mb-2 flex items-center gap-3">
+              <Avatar name={user.name} url={user.avatar_url} className="size-12 text-lg" />
+              <div className="min-w-0">
+                <p className="truncate font-extrabold">{user.name}</p>
+                {!user.avatar_url && <Link to="/profile" className="text-xs font-semibold text-accent">Ajouter ma photo pour l'entrée</Link>}
+              </div>
+            </div>
+          )}
           {qr ? <img src={qr} alt={`QR code du billet ${row.ticket_code}`} className="size-56 rounded-2xl" /> : <Spinner />}
           <p className="text-xs text-muted">À présenter à l'entrée</p>
         </div>

@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { useAuth } from "../auth";
-import { Button, ErrorNote, Field, Icon, inputClass, Page } from "../components/ui";
-import { api, ROLE_LABEL } from "../lib";
+import { Avatar, Button, ErrorNote, Field, Icon, inputClass, Page } from "../components/ui";
+import { api, ROLE_LABEL, uploadImage } from "../lib";
 import { AppDownloadCard } from "../components/AppDownload";
 
 export default function Profile() {
@@ -35,7 +35,7 @@ export default function Profile() {
     <Page>
       <h1 className="py-2 text-3xl font-black tracking-tight">Profil</h1>
       <div className="mt-4 flex items-center gap-4 rounded-3xl bg-card p-5">
-        <div className="flex size-16 items-center justify-center rounded-full bg-violet text-2xl font-black">{user.name.charAt(0).toUpperCase()}</div>
+        <ProfilePhoto />
         <div className="min-w-0">
           <p className="truncate text-xl font-extrabold">{user.name}</p>
           <p className="truncate text-sm text-muted">{user.email}</p>
@@ -208,6 +208,57 @@ function AccountSettings() {
           )}
         </div>
       ))}
+    </div>
+  );
+}
+
+// Profile photo: shown to the organizer when the ticket is scanned at the entrance.
+function ProfilePhoto() {
+  const { user, setUser } = useAuth();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!user) return null;
+
+  const save = async (avatar_url: string | null) => {
+    const res = await api<{ avatar_url: string | null }>("/me/avatar", { method: "PUT", body: { avatar_url } });
+    setUser({ ...user, avatar_url: res.avatar_url });
+  };
+
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await save(await uploadImage(file, 512));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  };
+
+  return (
+    <div className="flex shrink-0 flex-col items-center gap-1">
+      <button
+        type="button"
+        onClick={() => input.current?.click()}
+        className="relative rounded-full"
+        aria-label={user.avatar_url ? "Changer ma photo de profil" : "Ajouter une photo de profil"}
+      >
+        <Avatar name={user.name} url={user.avatar_url} className="size-16 text-2xl" />
+        <span className="absolute -bottom-1 -right-1 grid size-7 place-items-center rounded-full border-2 border-card bg-accent text-white">
+          {busy ? <span className="size-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Icon name="image" className="size-3.5" />}
+        </span>
+      </button>
+      {user.avatar_url && !busy && (
+        <button type="button" onClick={() => save(null).catch((e) => setError((e as Error).message))} className="text-[11px] font-semibold text-muted">
+          Retirer
+        </button>
+      )}
+      <input ref={input} type="file" accept="image/*" className="hidden" onChange={(e) => pick(e.target.files?.[0])} />
+      {error && <p className="max-w-24 text-center text-[11px] text-red-400">{error}</p>}
     </div>
   );
 }

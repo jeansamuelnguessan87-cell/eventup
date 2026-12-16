@@ -6,7 +6,7 @@ import { hashPassword, verifyPassword, newToken, sha256, newTicketCode } from ".
 import { queueMail, fmtWhen } from "./emails";
 
 type Role = "student" | "organizer" | "admin";
-type User = { id: number; name: string; email: string; role: Role; email_verified: boolean };
+type User = { id: number; name: string; email: string; role: Role; email_verified: boolean; avatar_url: string | null };
 type Bindings = {
   DB: D1Database;
   // Gmail account used to send mail (secrets): SMTP_PASS is a Google "app password".
@@ -199,7 +199,7 @@ const loadUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   let user: User | null = null;
   if (token) {
     user = await c.env.DB.prepare(
-      `SELECT u.id, u.name, u.email, u.role, u.email_verified_at IS NOT NULL AS email_verified
+      `SELECT u.id, u.name, u.email, u.role, u.email_verified_at IS NOT NULL AS email_verified, u.avatar_url
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND s.expires_at > ?`,
     ).bind(await sha256(token), new Date().toISOString()).first<User>();
@@ -428,6 +428,21 @@ app.put("/me", async (c) => {
   return c.json({ ok: true, name });
 });
 
+// Profile photo: an image this user uploaded (/api/images/<id>), or null to remove it.
+app.put("/me/avatar", async (c) => {
+  const user = requireUser(c);
+  const value = (await body(c)).avatar_url;
+  let url: string | null = null;
+  if (value !== null && value !== undefined && value !== "") {
+    const m = typeof value === "string" ? /^\/api\/images\/(\d+)$/.exec(value) : null;
+    const own = m && (await c.env.DB.prepare("SELECT 1 FROM images WHERE id = ? AND uploaded_by = ?").bind(Number(m[1]), user.id).first());
+    if (!own) throw new HttpError(400, "Photo invalide");
+    url = value as string;
+  }
+  await c.env.DB.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").bind(url, user.id).run();
+  return c.json({ avatar_url: url });
+});
+
 app.put("/me/password", async (c) => {
   const user = requireUser(c);
   const data = await body(c);
@@ -479,6 +494,7 @@ async function deleteAccount(c: Ctx, target: { id: number; name: string }) {
     db.prepare("DELETE FROM email_tokens WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM password_resets WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM organizer_requests WHERE user_id = ?").bind(target.id),
+    db.prepare("DELETE FROM images WHERE id = (SELECT CAST(substr(avatar_url, 13) AS INTEGER) FROM users WHERE id = ? AND avatar_url LIKE '/api/images/%')").bind(target.id),
     db.prepare("UPDATE images SET uploaded_by = NULL WHERE uploaded_by = ?").bind(target.id),
     db.prepare("DELETE FROM users WHERE id = ?").bind(target.id),
   ]);
@@ -662,7 +678,7 @@ app.get("/events/:id/attendees", async (c) => {
   const ev = await getEvent(c, idParam(c));
   if (!canManage(user, ev)) throw new HttpError(403, "Accès refusé");
   const { results } = await c.env.DB.prepare(
-    `SELECT r.id, r.status, r.ticket_code, r.created_at, r.checked_in_at, u.name, u.email
+    `SELECT r.id, r.status, r.ticket_code, r.created_at, r.checked_in_at, u.name, u.email, u.avatar_url
      FROM registrations r JOIN users u ON u.id = r.user_id
      WHERE r.event_id = ? AND r.status != 'cancelled' ORDER BY r.status, r.created_at`,
   ).bind(ev.id).all();
@@ -694,30 +710,55 @@ app.get("/events/:id/attendees.csv", async (c) => {
   });
 });
 
-// Scans a ticket at the entrance. Accepts the QR content (EVENTUP:<event>:<code>) or the code typed by hand.
+// Ticket code from what the scanner read: the ticket link (https://<site>/t/<code>),
+// the older QR format (EVENTUP:<event>:<code>) or the code typed by hand.
+function ticketCode(raw: unknown): string {
+  const text = String(raw ?? "").trim().toUpperCase();
+  const code = /^HTTPS?:\/\/[^/]+\/T\/([0-9A-F]+)\/?$/.exec(text)?.[1] ?? /^EVENTUP:\d+:([0-9A-F]+)$/.exec(text)?.[1] ?? text;
+  if (!/^[0-9A-F]{6,20}$/.test(code)) throw new HttpError(400, "Code de billet invalide");
+  return code;
+}
+
+type TicketRow = { id: number; event_id: number; status: string; checked_in_at: string | null; name: string; avatar_url: string | null };
+const TICKET_SELECT = `SELECT r.id, r.event_id, r.status, r.checked_in_at, u.name, u.avatar_url
+  FROM registrations r JOIN users u ON u.id = r.user_id WHERE r.ticket_code = ?`;
+
+// Scans a ticket at the entrance.
 app.post("/events/:id/checkin", async (c) => {
   const user = requireUser(c, "organizer", "admin");
   const ev = await getEvent(c, idParam(c));
   if (!canManage(user, ev)) throw new HttpError(403, "Accès refusé");
-  let code = String((await body(c)).code ?? "").trim().toUpperCase();
-  const qr = /^EVENTUP:(\d+):([0-9A-F]+)$/.exec(code);
-  if (qr) {
-    if (Number(qr[1]) !== ev.id) throw new HttpError(409, "Ce billet est pour un autre événement");
-    code = qr[2];
-  }
-  if (!/^[0-9A-F]{6,20}$/.test(code)) throw new HttpError(400, "Code de billet invalide");
-  const reg = await c.env.DB.prepare(
-    `SELECT r.id, r.status, r.checked_in_at, u.name FROM registrations r JOIN users u ON u.id = r.user_id
-     WHERE r.event_id = ? AND r.ticket_code = ?`,
-  ).bind(ev.id, code).first<{ id: number; status: string; checked_in_at: string | null; name: string }>();
-  if (!reg) throw new HttpError(404, "Billet inconnu pour cet événement");
+  const reg = await c.env.DB.prepare(TICKET_SELECT).bind(ticketCode((await body(c)).code)).first<TicketRow>();
+  if (!reg) throw new HttpError(404, "Billet inconnu");
+  if (reg.event_id !== ev.id) throw new HttpError(409, `${reg.name} : ce billet est pour un autre événement`);
   if (reg.status !== "confirmed") {
     throw new HttpError(409, `${reg.name} : ${reg.status === "waitlist" ? "sur liste d'attente, pas de place" : "inscription annulée"}`);
   }
-  if (reg.checked_in_at) return c.json({ result: "already", name: reg.name, checked_in_at: reg.checked_in_at });
+  const holder = { name: reg.name, avatar_url: reg.avatar_url };
+  if (reg.checked_in_at) return c.json({ result: "already", ...holder, checked_in_at: reg.checked_in_at });
   const now = new Date().toISOString();
   await c.env.DB.prepare("UPDATE registrations SET checked_in_at = ? WHERE id = ?").bind(now, reg.id).run();
-  return c.json({ result: "ok", name: reg.name, checked_in_at: now });
+  return c.json({ result: "ok", ...holder, checked_in_at: now });
+});
+
+// Page opened by the ticket QR code: holder (name, photo) and event. The code itself is the secret,
+// as on a paper ticket; no e-mail is shown. The organizer of the event can check the ticket in from it.
+app.get("/tickets/:code", async (c) => {
+  const code = ticketCode(c.req.param("code"));
+  const reg = await c.env.DB.prepare(TICKET_SELECT).bind(code).first<TicketRow>();
+  if (!reg) throw new HttpError(404, "Billet introuvable");
+  const ev = await getEvent(c, reg.event_id);
+  return c.json({
+    ticket_code: code,
+    status: reg.status,
+    checked_in_at: reg.checked_in_at,
+    holder: { name: reg.name, avatar_url: reg.avatar_url },
+    event: {
+      id: ev.id, title: ev.title, description: ev.description, category: ev.category, location: ev.location,
+      starts_at: ev.starts_at, image_url: ev.image_url, status: ev.status,
+    },
+    can_check_in: canManage(c.get("user"), ev),
+  });
 });
 
 // ---------- favorites & calendar ----------
@@ -789,7 +830,7 @@ app.post(
   "/uploads",
   bodyLimit({ maxSize: MAX_IMAGE_BYTES, onError: (c) => c.json({ error: "Image trop lourde (1,5 Mo maximum)" }, 413) }),
   async (c) => {
-    const user = requireUser(c, "organizer", "admin");
+    const user = requireUser(c); // organizers for event photos, everyone for their profile photo
     const key = `upload:${user.id}`;
     if ((await countAttempts(c, key)) >= MAX_UPLOADS_PER_USER) throw new HttpError(429, "Trop d'images envoyées, réessayez dans 15 minutes");
     const bytes = new Uint8Array(await c.req.arrayBuffer());

@@ -13,6 +13,7 @@ import NotFound from "./pages/NotFound";
 import VerifyEmail, { VerifyEmailBanner } from "./pages/VerifyEmail";
 import { ForgotPassword, ResetPassword } from "./pages/Password";
 import Scan from "./pages/Scan";
+import TicketView from "./pages/TicketView";
 
 export default function App() {
   return (
@@ -21,6 +22,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Explore />} />
         <Route path="/events/:id" element={<EventDetail />} />
+        <Route path="/t/:code" element={<TicketView />} />
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/verify-email" element={<VerifyEmail />} />

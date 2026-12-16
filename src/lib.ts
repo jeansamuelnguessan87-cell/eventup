@@ -6,6 +6,7 @@ export type User = {
   email: string;
   role: Role;
   email_verified: boolean;
+  avatar_url?: string | null;
   organizer_request?: OrganizerRequest;
 };
 export type Category = "party" | "talk" | "sport" | "workshop" | "outing" | "tournament";
@@ -108,9 +109,9 @@ async function resizeImage(file: File, max = 1600): Promise<Blob> {
 }
 
 // Uploads a photo and returns its URL on the site (/api/images/<id>).
-export async function uploadImage(file: File): Promise<string> {
+export async function uploadImage(file: File, maxSize = 1600): Promise<string> {
   if (!file.type.startsWith("image/")) throw new ApiError(400, "Choisissez une image");
-  const blob = await resizeImage(file);
+  const blob = await resizeImage(file, maxSize);
   const res = await fetch("/api/uploads", { method: "POST", headers: { "Content-Type": blob.type }, body: blob, credentials: "same-origin" });
   const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
   if (!res.ok || !data.url) throw new ApiError(res.status, data.error ?? "Envoi de l'image impossible");

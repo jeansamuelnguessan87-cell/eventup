@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import { api } from "../lib";
-import { Button, Icon, inputClass, Page } from "../components/ui";
+import { Avatar, Button, Icon, inputClass, Page } from "../components/ui";
 
-type Result = { tone: "ok" | "warn" | "error"; title: string; detail?: string; at: number };
+type Result = { tone: "ok" | "warn" | "error"; title: string; detail?: string; at: number; name?: string; avatar_url?: string | null };
 
 type Detector = { detect: (source: CanvasImageSource) => Promise<{ rawValue: string }[]> };
 declare global {
@@ -35,7 +35,7 @@ export default function Scan() {
     async (code: string) => {
       busy.current = true;
       try {
-        const r = await api<{ result: "ok" | "already"; name: string; checked_in_at: string }>(`/events/${id}/checkin`, {
+        const r = await api<{ result: "ok" | "already"; name: string; avatar_url: string | null; checked_in_at: string }>(`/events/${id}/checkin`, {
           method: "POST",
           body: { code },
         });
@@ -43,8 +43,8 @@ export default function Scan() {
         const time = new Date(r.checked_in_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
         const result: Result =
           r.result === "ok"
-            ? { tone: "ok", title: `Bienvenue ${r.name}`, detail: "Billet valide", at: Date.now() }
-            : { tone: "warn", title: `${r.name} : déjà entré`, detail: `Billet déjà scanné à ${time}`, at: Date.now() };
+            ? { tone: "ok", title: `Bienvenue ${r.name}`, detail: "Billet valide", at: Date.now(), name: r.name, avatar_url: r.avatar_url }
+            : { tone: "warn", title: `${r.name} : déjà entré`, detail: `Billet déjà scanné à ${time}`, at: Date.now(), name: r.name, avatar_url: r.avatar_url };
         setResults((list) => [result, ...list].slice(0, 6));
         navigator.vibrate?.(r.result === "ok" ? 80 : [60, 60, 60]);
       } catch (e) {
@@ -158,9 +158,13 @@ export default function Scan() {
       </div>
 
       {results[0] && (
-        <div className={`mt-4 rounded-3xl border p-4 ${TONE[results[0].tone]}`} role="status">
-          <p className="text-lg font-black">{results[0].title}</p>
-          {results[0].detail && <p className="text-sm">{results[0].detail}</p>}
+        <div className={`mt-4 flex items-center gap-4 rounded-3xl border p-4 ${TONE[results[0].tone]}`} role="status">
+          {results[0].name && <Avatar name={results[0].name} url={results[0].avatar_url} className="size-20 text-3xl" />}
+          <div className="min-w-0">
+            <p className="text-lg font-black">{results[0].title}</p>
+            {results[0].detail && <p className="text-sm">{results[0].detail}</p>}
+            {results[0].name && !results[0].avatar_url && <p className="text-xs opacity-80">Pas de photo de profil : vérifiez une pièce d'identité</p>}
+          </div>
         </div>
       )}
 
