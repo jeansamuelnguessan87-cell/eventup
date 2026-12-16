@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Button, ErrorNote, EventImage, Page, PlacesInfo, Spinner } from "../components/ui";
+import { Button, ErrorNote, EventImage, Icon, inputClass, Page, Spinner } from "../components/ui";
 import { api, fmtTime, fmtWeekday, ROLE_LABEL, type EventItem, type Role } from "../lib";
+import { useAuth } from "../auth";
 import { STATUS_LABEL, Stat } from "./Organizer";
 
 type AdminRegistration = {
@@ -9,6 +10,7 @@ type AdminRegistration = {
   status: "confirmed" | "waitlist" | "cancelled";
   ticket_code: string;
   created_at: string;
+  user_id: number;
   user_name: string;
   user_email: string;
   event_id: number;
@@ -25,10 +27,11 @@ type AdminUser = {
   email_verified: number;
   organizer_request: "pending" | "approved" | "rejected" | null;
   events_count: number;
+  registrations_count: number;
 };
 
 type Stats = { users: number; pending_organizers: number; published_events: number; confirmed_registrations: number };
-type Tab = "events" | "registrations" | "users";
+type Tab = "users" | "events" | "registrations";
 
 const REG_STATUS = {
   confirmed: { label: "Confirmée", cls: "text-emerald-400" },
@@ -36,14 +39,50 @@ const REG_STATUS = {
   cancelled: { label: "Annulée", cls: "text-muted" },
 };
 
+const USER_FILTERS = { all: "Tous", pending: "Demandes", student: "Étudiants", organizer: "Organisateurs", admin: "Admins" } as const;
+const EVENT_FILTERS = { all: "Tous", published: "En ligne", cancelled: "Annulés", removed: "Retirés" } as const;
+const REG_FILTERS = { all: "Toutes", confirmed: "Confirmées", waitlist: "Attente", cancelled: "Annulées" } as const;
+
+const matches = (q: string, ...fields: (string | undefined)[]) => {
+  const needle = q.trim().toLowerCase();
+  return !needle || fields.some((f) => f?.toLowerCase().includes(needle));
+};
+
+function Chips<K extends string>({ options, value, onChange }: { options: Record<K, string>; value: K; onChange: (k: K) => void }) {
+  return (
+    <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
+      {(Object.keys(options) as K[]).map((k) => (
+        <button
+          key={k}
+          onClick={() => onChange(k)}
+          className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${value === k ? "bg-violet text-white" : "bg-card text-muted"}`}
+        >
+          {options[k]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Row({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 last:border-0">{children}</div>;
+}
+
+const smallBtn = "px-3 py-2 text-xs";
+
 export default function Admin() {
-  const [tab, setTab] = useState<Tab>("events");
+  const { user: me } = useAuth();
+  const [tab, setTab] = useState<Tab>("users");
   const [events, setEvents] = useState<EventItem[] | null>(null);
   const [regs, setRegs] = useState<AdminRegistration[] | null>(null);
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [userFilter, setUserFilter] = useState<keyof typeof USER_FILTERS>("all");
+  const [eventFilter, setEventFilter] = useState<keyof typeof EVENT_FILTERS>("all");
+  const [regFilter, setRegFilter] = useState<keyof typeof REG_FILTERS>("all");
 
   const load = useCallback(() => {
     Promise.all([
@@ -60,46 +99,76 @@ export default function Admin() {
       })
       .catch((e) => setError(e.message));
   }, []);
+  useEffect(load, [load]);
 
-  const userAction = async (u: AdminUser, action: "promote" | "demote" | "reject") => {
-    if (action === "demote" && !confirm(`Retirer le statut organisateur de ${u.name} ? Ses événements restent en ligne.`)) return;
-    setBusyId(u.id);
+  // Runs an admin action after an optional confirmation, then reloads everything.
+  const act = async (key: string, request: () => Promise<unknown>, question?: string) => {
+    if (question && !confirm(question)) return;
+    setBusy(key);
     setError(null);
     try {
-      if (action === "reject") await api(`/admin/users/${u.id}/reject-organizer`, { method: "POST" });
-      else await api(`/admin/users/${u.id}/role`, { method: "PUT", body: { role: action === "promote" ? "organizer" : "student" } });
+      await request();
       load();
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusyId(null);
+      setBusy(null);
     }
   };
-  useEffect(load, [load]);
 
-  const remove = async (ev: EventItem) => {
-    if (!confirm(`Retirer « ${ev.title} » de la plateforme ?`)) return;
-    try {
-      await api(`/admin/events/${ev.id}`, { method: "DELETE" });
-      load();
-    } catch (e) {
-      setError((e as Error).message);
-    }
+  const setRole = (u: AdminUser, role: Role) => {
+    const question =
+      role === "admin"
+        ? `Donner les droits administrateur à ${u.name} ? Cette personne pourra tout gérer, y compris les autres admins.`
+        : u.role === "admin"
+          ? `Retirer les droits administrateur de ${u.name} ?`
+          : u.role === "organizer" && role === "student"
+            ? `Retirer le statut organisateur de ${u.name} ? Ses événements restent en ligne.`
+            : undefined;
+    act(`role-${u.id}`, () => api(`/admin/users/${u.id}/role`, { method: "PUT", body: { role } }), question);
   };
+
+  const filteredUsers = useMemo(
+    () =>
+      users?.filter(
+        (u) =>
+          matches(query, u.name, u.email) &&
+          (userFilter === "all" || (userFilter === "pending" ? u.organizer_request === "pending" && u.role === "student" : u.role === userFilter)),
+      ),
+    [users, query, userFilter],
+  );
+  const filteredEvents = useMemo(
+    () => events?.filter((e) => matches(query, e.title, e.location, e.organizer_name) && (eventFilter === "all" || e.status === eventFilter)),
+    [events, query, eventFilter],
+  );
+  const filteredRegs = useMemo(
+    () => regs?.filter((r) => matches(query, r.user_name, r.user_email, r.event_title, r.ticket_code) && (regFilter === "all" || r.status === regFilter)),
+    [regs, query, regFilter],
+  );
+
+  const tabs: Record<Tab, string> = { users: "Utilisateurs", events: "Événements", registrations: "Inscriptions" };
+  const placeholder = { users: "Nom ou e-mail", events: "Titre, lieu ou organisateur", registrations: "Participant, événement ou code billet" }[tab];
 
   return (
     <Page>
-      <h1 className="py-2 text-3xl font-black tracking-tight">Administration</h1>
+      <h1 className="py-2 text-3xl font-black tracking-tight">Console admin</h1>
       {stats && (
         <div className="mt-4 grid grid-cols-3 gap-2">
+          <Stat value={stats.users} label="utilisateurs" />
           <Stat value={stats.published_events} label="événements en ligne" />
           <Stat value={stats.confirmed_registrations} label="inscriptions" />
-          <Stat value={stats.users} label="utilisateurs" />
         </div>
       )}
 
-      {stats && stats.pending_organizers > 0 && tab !== "users" && (
-        <button onClick={() => setTab("users")} className="mt-4 flex w-full items-center justify-between rounded-3xl bg-amber-500/15 px-5 py-4 text-left">
+      {stats && stats.pending_organizers > 0 && !(tab === "users" && userFilter === "pending") && (
+        <button
+          onClick={() => {
+            setTab("users");
+            setUserFilter("pending");
+            setQuery("");
+          }}
+          className="mt-4 flex w-full items-center justify-between rounded-3xl bg-amber-500/15 px-5 py-4 text-left"
+        >
           <span className="font-bold text-amber-400">
             {stats.pending_organizers} demande{stats.pending_organizers > 1 ? "s" : ""} organisateur en attente
           </span>
@@ -109,9 +178,16 @@ export default function Admin() {
 
       <div className="no-scrollbar -mx-4 mt-6 overflow-x-auto px-4">
         <div className="inline-flex rounded-full bg-card p-1">
-          {(["events", "registrations", "users"] as const).map((t) => (
-            <button key={t} onClick={() => setTab(t)} className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold ${tab === t ? "bg-white text-ink" : "text-muted"}`}>
-              {t === "events" ? "Événements" : t === "registrations" ? "Inscriptions" : "Utilisateurs"}
+          {(Object.keys(tabs) as Tab[]).map((t) => (
+            <button
+              key={t}
+              onClick={() => {
+                setTab(t);
+                setQuery("");
+              }}
+              className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold ${tab === t ? "bg-white text-ink" : "text-muted"}`}
+            >
+              {tabs[t]}
               {t === "users" && !!stats?.pending_organizers && (
                 <span className="ml-1.5 rounded-full bg-accent px-1.5 text-[11px] text-white">{stats.pending_organizers}</span>
               )}
@@ -120,73 +196,167 @@ export default function Admin() {
         </div>
       </div>
 
+      <div className="relative mt-4">
+        <span className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-muted">
+          <Icon name="search" className="size-4" />
+        </span>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={placeholder} className={`${inputClass} pl-10`} aria-label="Rechercher" />
+      </div>
+      <div className="mt-3">
+        {tab === "users" && <Chips options={USER_FILTERS} value={userFilter} onChange={setUserFilter} />}
+        {tab === "events" && <Chips options={EVENT_FILTERS} value={eventFilter} onChange={setEventFilter} />}
+        {tab === "registrations" && <Chips options={REG_FILTERS} value={regFilter} onChange={setRegFilter} />}
+      </div>
+
       <div className="mt-4 flex flex-col gap-3">
         <ErrorNote message={error} />
-        {!events && !error && <Spinner />}
+        {!users && !error && <Spinner />}
+
+        {tab === "users" && filteredUsers && (
+          <div className="overflow-hidden rounded-3xl bg-card">
+            {filteredUsers.length === 0 && <p className="p-6 text-center text-muted">Aucun utilisateur</p>}
+            {filteredUsers.map((u) => {
+              const self = u.id === me?.id;
+              return (
+                <Row key={u.id}>
+                  <div className="min-w-0 flex-1 basis-56">
+                    <p className="truncate font-bold">
+                      {u.name}
+                      <span className={`ml-2 text-xs font-semibold ${u.role === "admin" ? "text-accent" : "text-muted"}`}>{ROLE_LABEL[u.role]}</span>
+                      {self && <span className="ml-1 text-xs text-muted">(vous)</span>}
+                    </p>
+                    <p className="truncate text-xs text-muted">{u.email}</p>
+                    <p className="text-xs text-muted">
+                      {u.registrations_count} inscription{u.registrations_count > 1 ? "s" : ""}
+                      {u.events_count > 0 && ` · ${u.events_count} événement${u.events_count > 1 ? "s" : ""}`}
+                      {!u.email_verified && <span className="text-amber-400"> · e-mail non confirmé</span>}
+                    </p>
+                    {u.organizer_request === "pending" && u.role === "student" && (
+                      <p className="mt-0.5 text-xs font-bold text-amber-400">Demande le statut organisateur</p>
+                    )}
+                  </div>
+                  {!self && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {u.role === "student" && u.organizer_request === "pending" && (
+                        <>
+                          <Button className={smallBtn} loading={busy === `role-${u.id}`} onClick={() => setRole(u, "organizer")}>Valider</Button>
+                          <Button
+                            variant="ghost"
+                            className={smallBtn}
+                            disabled={!!busy}
+                            onClick={() => act(`reject-${u.id}`, () => api(`/admin/users/${u.id}/reject-organizer`, { method: "POST" }))}
+                          >
+                            Refuser
+                          </Button>
+                        </>
+                      )}
+                      <select
+                        value={u.role}
+                        disabled={!!busy}
+                        onChange={(e) => setRole(u, e.target.value as Role)}
+                        aria-label={`Rôle de ${u.name}`}
+                        className="rounded-full border border-line bg-raised px-3 py-2 text-xs font-bold text-white"
+                      >
+                        {(Object.keys(ROLE_LABEL) as Role[]).map((r) => (
+                          <option key={r} value={r}>{ROLE_LABEL[r]}</option>
+                        ))}
+                      </select>
+                      {!u.email_verified && (
+                        <Button
+                          variant="ghost"
+                          className={smallBtn}
+                          loading={busy === `verify-${u.id}`}
+                          onClick={() => act(`verify-${u.id}`, () => api(`/admin/users/${u.id}/verify-email`, { method: "POST" }))}
+                        >
+                          Confirmer l'e-mail
+                        </Button>
+                      )}
+                      <Button
+                        variant="danger"
+                        className={smallBtn}
+                        loading={busy === `delete-${u.id}`}
+                        onClick={() =>
+                          act(
+                            `delete-${u.id}`,
+                            () => api(`/admin/users/${u.id}`, { method: "DELETE" }),
+                            `Supprimer définitivement le compte de ${u.name} (${u.email}) et ses inscriptions ? C'est irréversible.`,
+                          )
+                        }
+                      >
+                        Supprimer
+                      </Button>
+                    </div>
+                  )}
+                </Row>
+              );
+            })}
+          </div>
+        )}
 
         {tab === "events" &&
-          events?.map((ev) => (
+          filteredEvents?.map((ev) => (
             <div key={ev.id} className="rounded-3xl bg-card p-3">
               <div className="flex gap-3">
                 <EventImage event={ev} className="size-16 shrink-0 rounded-2xl" />
                 <div className="min-w-0 flex-1">
                   <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${STATUS_LABEL[ev.status].cls}`}>{STATUS_LABEL[ev.status].label}</span>
                   <Link to={`/events/${ev.id}`} className="mt-1 block truncate font-extrabold hover:underline">{ev.title}</Link>
-                  <p className="truncate text-xs text-muted">{fmtWeekday(ev.starts_at)} · {fmtTime(ev.starts_at)} · par {ev.organizer_name}</p>
+                  <p className="truncate text-xs text-muted">
+                    {fmtWeekday(ev.starts_at)} · {fmtTime(ev.starts_at)} · par {ev.organizer_name}
+                  </p>
+                  <p className="text-xs text-muted">{ev.registered_count} / {ev.capacity} inscrits</p>
                 </div>
-                {ev.status !== "removed" && (
-                  <Button variant="danger" className="self-start px-3 py-2 text-xs" onClick={() => remove(ev)}>Retirer</Button>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Link to={`/organizer/events/${ev.id}`}><Button variant="ghost" className={smallBtn}>Inscrits</Button></Link>
+                <Link to={`/organizer/events/${ev.id}/edit`}><Button variant="ghost" className={smallBtn}>Modifier</Button></Link>
+                {ev.status === "published" ? (
+                  <Button
+                    variant="danger"
+                    className={smallBtn}
+                    loading={busy === `event-${ev.id}`}
+                    onClick={() => act(`event-${ev.id}`, () => api(`/admin/events/${ev.id}`, { method: "DELETE" }), `Retirer « ${ev.title} » de la plateforme ?`)}
+                  >
+                    Retirer
+                  </Button>
+                ) : (
+                  <Button
+                    className={smallBtn}
+                    loading={busy === `event-${ev.id}`}
+                    onClick={() => act(`event-${ev.id}`, () => api(`/admin/events/${ev.id}/restore`, { method: "POST" }), `Remettre « ${ev.title} » en ligne ?`)}
+                  >
+                    Remettre en ligne
+                  </Button>
                 )}
               </div>
-              <div className="mt-3"><PlacesInfo event={ev} /></div>
             </div>
           ))}
+        {tab === "events" && filteredEvents?.length === 0 && <p className="rounded-3xl bg-card p-6 text-center text-muted">Aucun événement</p>}
 
-        {tab === "registrations" && regs && (
+        {tab === "registrations" && filteredRegs && (
           <div className="overflow-hidden rounded-3xl bg-card">
-            {regs.length === 0 && <p className="p-6 text-center text-muted">Aucune inscription</p>}
-            {regs.map((r) => (
-              <div key={r.id} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-0">
-                <div className="min-w-0 flex-1">
+            {filteredRegs.length === 0 && <p className="p-6 text-center text-muted">Aucune inscription</p>}
+            {filteredRegs.map((r) => (
+              <Row key={r.id}>
+                <div className="min-w-0 flex-1 basis-48">
                   <p className="truncate font-bold">{r.user_name}</p>
                   <Link to={`/events/${r.event_id}`} className="block truncate text-xs text-muted hover:underline">{r.event_title}</Link>
+                  <p className="truncate text-[11px] text-muted">{r.user_email} · billet {r.ticket_code}</p>
                 </div>
                 <span className={`shrink-0 text-xs font-bold ${REG_STATUS[r.status].cls}`}>{REG_STATUS[r.status].label}</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {tab === "users" && users && (
-          <div className="overflow-hidden rounded-3xl bg-card">
-            {users.map((u) => (
-              <div key={u.id} className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 last:border-0">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-bold">
-                    {u.name}
-                    <span className="ml-2 text-xs font-semibold text-muted">{ROLE_LABEL[u.role]}</span>
-                  </p>
-                  <p className="truncate text-xs text-muted">
-                    {u.email}
-                    {!u.email_verified && <span className="text-amber-400"> · e-mail non confirmé</span>}
-                    {u.role === "organizer" && ` · ${u.events_count} événement${u.events_count > 1 ? "s" : ""}`}
-                  </p>
-                  {u.organizer_request === "pending" && <p className="mt-0.5 text-xs font-bold text-amber-400">Demande le statut organisateur</p>}
-                  {u.organizer_request === "rejected" && u.role === "student" && <p className="mt-0.5 text-xs text-muted">Demande refusée</p>}
-                </div>
-                {u.role === "student" && u.organizer_request === "pending" && (
-                  <div className="flex gap-2">
-                    <Button className="px-3 py-2 text-xs" loading={busyId === u.id} onClick={() => userAction(u, "promote")}>Valider</Button>
-                    <Button variant="ghost" className="px-3 py-2 text-xs" disabled={busyId === u.id} onClick={() => userAction(u, "reject")}>Refuser</Button>
-                  </div>
+                {r.status !== "cancelled" && (
+                  <Button
+                    variant="danger"
+                    className={smallBtn}
+                    loading={busy === `reg-${r.id}`}
+                    onClick={() =>
+                      act(`reg-${r.id}`, () => api(`/admin/registrations/${r.id}`, { method: "DELETE" }), `Annuler l'inscription de ${r.user_name} à « ${r.event_title} » ?`)
+                    }
+                  >
+                    Annuler
+                  </Button>
                 )}
-                {u.role === "student" && u.organizer_request !== "pending" && (
-                  <Button variant="ghost" className="px-3 py-2 text-xs" loading={busyId === u.id} onClick={() => userAction(u, "promote")}>Passer organisateur</Button>
-                )}
-                {u.role === "organizer" && (
-                  <Button variant="danger" className="px-3 py-2 text-xs" loading={busyId === u.id} onClick={() => userAction(u, "demote")}>Retirer le statut</Button>
-                )}
-              </div>
+              </Row>
             ))}
           </div>
         )}

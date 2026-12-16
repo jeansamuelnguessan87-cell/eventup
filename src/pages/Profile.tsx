@@ -34,7 +34,7 @@ export default function Profile() {
     <Page>
       <h1 className="py-2 text-3xl font-black tracking-tight">Profil</h1>
       <div className="mt-4 flex items-center gap-4 rounded-3xl bg-card p-5">
-        <div className="flex size-16 items-center justify-center rounded-full bg-accent text-2xl font-black">{user.name.charAt(0).toUpperCase()}</div>
+        <div className="flex size-16 items-center justify-center rounded-full bg-violet text-2xl font-black">{user.name.charAt(0).toUpperCase()}</div>
         <div className="min-w-0">
           <p className="truncate text-xl font-extrabold">{user.name}</p>
           <p className="truncate text-sm text-muted">{user.email}</p>
