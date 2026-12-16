@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import { useAuth } from "../auth";
 import { Button, ErrorNote, Field, Logo, Page, inputClass } from "../components/ui";
+import { ResendMail } from "../components/ResendMail";
 import { api, type Role, type User } from "../lib";
 
 // One-tap demo logins, local development only: the production build drops this block,
@@ -51,15 +52,22 @@ export function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [step2, setStep2] = useState<{ challenge: string; email_hint: string } | null>(null);
 
   if (user && !busy) return <Navigate to="/profile" replace />;
+  if (step2) return <CodeStep {...step2} onDone={done} onRestart={() => { setStep2(null); setPassword(""); }} />;
 
   const login = async (mail: string, pass: string, key: string) => {
     setBusy(key);
     setError(null);
     try {
-      const r = await api<{ user: User }>("/auth/login", { method: "POST", body: { email: mail, password: pass } });
-      done(r.user);
+      const r = await api<{ user: User } | { two_factor: true; challenge: string; email_hint: string }>("/auth/login", {
+        method: "POST",
+        body: { email: mail, password: pass },
+      });
+      if ("user" in r) return done(r.user);
+      setStep2({ challenge: r.challenge, email_hint: r.email_hint });
+      setBusy(null);
     } catch (e) {
       setError((e as Error).message);
       setBusy(null);
@@ -103,6 +111,52 @@ export function Login() {
           </div>
         </div>
       )}
+    </AuthShell>
+  );
+}
+
+// Second step of the login for accounts with two-step login: the 6-digit code sent by e-mail.
+function CodeStep({ challenge, email_hint, onDone, onRestart }: { challenge: string; email_hint: string; onDone: (u: User) => void; onRestart: () => void }) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ user: User }>("/auth/login/verify", { method: "POST", body: { challenge, code } });
+      onDone(r.user);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AuthShell title="Code de connexion" subtitle={`Double authentification : on vient d'envoyer un code à 6 chiffres à ${email_hint}.`}>
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Field label="Code reçu par e-mail" hint="Valable 10 minutes">
+          <input
+            className={`${inputClass} text-center font-mono text-2xl tracking-[0.5em]`}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9 ]{6,7}"
+            maxLength={7}
+            required
+            autoFocus
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, ""))}
+          />
+        </Field>
+        <ErrorNote message={error} />
+        <Button type="submit" loading={busy}>Valider</Button>
+      </form>
+      <ResendMail justSent onResend={() => api("/auth/login/resend", { method: "POST", body: { challenge } })} />
+      <p className="mt-5 text-center text-sm text-muted">
+        <button type="button" onClick={onRestart} className="font-bold text-accent">Recommencer la connexion</button>
+      </p>
     </AuthShell>
   );
 }

@@ -86,7 +86,7 @@ export default function Profile() {
   );
 }
 
-type Panel = "name" | "password" | "delete" | null;
+type Panel = "name" | "password" | "twofa" | "delete" | null;
 
 // Edit name, change password, delete one's own account (GDPR).
 function AccountSettings() {
@@ -122,9 +122,10 @@ function AccountSettings() {
     }
   };
 
-  const rows: { key: Exclude<Panel, null>; label: string; icon: "edit" | "shield" | "close"; danger?: boolean }[] = [
+  const rows: { key: Exclude<Panel, null>; label: string; icon: "edit" | "shield" | "close" | "check"; danger?: boolean; badge?: string }[] = [
     { key: "name", label: "Modifier mon nom", icon: "edit" },
     { key: "password", label: "Changer mon mot de passe", icon: "shield" },
+    { key: "twofa", label: "Double authentification", icon: "check", badge: user.two_factor ? "Activée" : "Désactivée" },
     ...(user.role === "admin" ? [] : [{ key: "delete" as const, label: "Supprimer mon compte", icon: "close" as const, danger: true }]),
   ];
 
@@ -139,7 +140,10 @@ function AccountSettings() {
             aria-expanded={panel === r.key}
           >
             <Icon name={r.icon} className={`size-5 ${r.danger ? "" : "text-muted"}`} />
-            {r.label}
+            <span className="flex-1">{r.label}</span>
+            {r.badge && (
+              <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${user.two_factor ? "bg-emerald-500/15 text-emerald-400" : "bg-raised text-muted"}`}>{r.badge}</span>
+            )}
           </button>
           {panel === r.key && (
             <div className="px-5 pb-5">
@@ -177,6 +181,31 @@ function AccountSettings() {
                     <input className={inputClass} type="password" autoComplete="new-password" required minLength={8} value={next} onChange={(e) => setNext(e.target.value)} />
                   </Field>
                   <Button type="submit" loading={busy}>Changer le mot de passe</Button>
+                </form>
+              )}
+              {r.key === "twofa" && (
+                <form
+                  className="flex flex-col gap-3"
+                  onSubmit={(e) =>
+                    run(e, async () => {
+                      const res = await api<{ two_factor: boolean }>("/me/two-factor", { method: "PUT", body: { enabled: !user.two_factor, password: current } });
+                      setUser({ ...user, two_factor: res.two_factor });
+                      setCurrent("");
+                      setDone(res.two_factor ? "Double authentification activée" : "Double authentification désactivée");
+                    })
+                  }
+                >
+                  <p className="text-sm text-muted">
+                    {user.two_factor
+                      ? "À chaque connexion, un code à 6 chiffres est envoyé à votre adresse e-mail après le mot de passe."
+                      : "Protégez votre compte : après le mot de passe, un code à 6 chiffres vous sera envoyé par e-mail à chaque connexion (en moyenne en moins d'une minute)."}
+                  </p>
+                  <Field label="Mot de passe pour confirmer">
+                    <input className={inputClass} type="password" autoComplete="current-password" required value={current} onChange={(e) => setCurrent(e.target.value)} />
+                  </Field>
+                  <Button type="submit" variant={user.two_factor ? "ghost" : "primary"} loading={busy}>
+                    {user.two_factor ? "Désactiver" : "Activer la double authentification"}
+                  </Button>
                 </form>
               )}
               {r.key === "delete" && (

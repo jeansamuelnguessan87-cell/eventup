@@ -103,6 +103,16 @@ export default function EventDetail() {
             <Icon name="back" />
           </button>
           <div className="flex gap-2">
+            {(user?.role === "organizer" || user?.role === "admin") && ev.status === "published" && (
+              <Link
+                to={`/organizer/events/${ev.id}/scan`}
+                className="flex h-10 items-center gap-1.5 rounded-full bg-brand px-3 text-sm font-bold"
+                aria-label="Scanner les billets"
+              >
+                <Icon name="scan" className="size-5" />
+                Scanner
+              </Link>
+            )}
             <button
               onClick={toggleFavorite}
               className={`flex size-10 items-center justify-center rounded-full bg-black/50 backdrop-blur ${data.is_favorite ? "text-accent" : ""}`}
