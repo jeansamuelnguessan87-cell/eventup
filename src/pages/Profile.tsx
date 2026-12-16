@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router";
 import { useAuth } from "../auth";
 import { Button, ErrorNote, Icon, Page } from "../components/ui";
 import { api, ROLE_LABEL } from "../lib";
+import { AppDownloadCard } from "../components/AppDownload";
 
 export default function Profile() {
   const { user, setUser, logout } = useAuth();
@@ -65,6 +66,8 @@ export default function Profile() {
           <div className="mt-3"><ErrorNote message={error} /></div>
         </div>
       )}
+
+      <AppDownloadCard />
 
       <div className="mt-4 flex flex-col overflow-hidden rounded-3xl bg-card">
         {links.filter((l) => l.show).map((l) => (
