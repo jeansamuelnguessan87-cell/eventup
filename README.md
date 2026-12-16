@@ -48,6 +48,26 @@ npm run deploy                        # build et mise en ligne, affiche l'URL *.
 
 Ensuite, chaque `npm run deploy` publie la nouvelle version. Si `db/schema.sql` change, relancer
 `npx wrangler d1 execute eventup-db --remote --file=db/schema.sql` avant le déploiement (sans danger : il ne crée que ce qui manque).
+Les fichiers de `db/migrations/` modifient des tables existantes : chacun se lance une seule fois sur une base créée avant lui.
+
+## E-mail de confirmation (Gmail)
+
+À l'inscription, l'API envoie un lien de confirmation valable 24 h. Tant que l'adresse n'est pas confirmée,
+impossible de s'inscrire à un événement ou de demander le statut organisateur (bandeau « Renvoyer l'e-mail », 3 envois max par 15 min).
+L'envoi passe par le serveur SMTP de Gmail (`worker/mail.ts`, sans service tiers, environ 500 e-mails par jour).
+
+1. Créer un compte Gmail dédié à l'app et activer la validation en 2 étapes.
+2. Créer un mot de passe d'application : https://myaccount.google.com/apppasswords
+3. Le donner au Worker (chaque commande demande la valeur, rien n'est écrit dans le code) :
+
+```bash
+npx wrangler secret put SMTP_USER     # l'adresse Gmail
+npx wrangler secret put SMTP_PASS     # le mot de passe d'application (16 lettres, sans espaces)
+```
+
+Sans ces secrets (en local par exemple), aucun e-mail n'est envoyé : le lien s'affiche dans le terminal du serveur.
+Pour tester l'envoi réel en local, mettre `SMTP_USER=...` et `SMTP_PASS=...` dans `.dev.vars` (ignoré par git).
+Les comptes de démo sont déjà confirmés.
 
 ## Sécurité
 
@@ -58,6 +78,7 @@ Ensuite, chaque `npm run deploy` publie la nouvelle version. Si `db/schema.sql` 
   et aucun rôle admin ne peut être attribué ou retiré depuis l'app.
 - Requêtes SQL toujours paramétrées (pas d'injection SQL possible) ; React échappe tout le texte affiché.
 - Anti-force brute : 8 échecs de connexion par compte ou 30 par adresse IP en 15 minutes bloquent la connexion ; 10 créations de compte par IP en 15 minutes au maximum.
+- Adresse e-mail confirmée par un lien à usage unique (seule l'empreinte SHA-256 du jeton est stockée, expiration 24 h).
 - Requêtes venant d'un autre site refusées (protection CSRF), corps de requête limité à 32 Ko.
 - En-têtes de sécurité : Content-Security-Policy, HSTS, X-Frame-Options, etc. (`public/_headers` pour les pages, `secureHeaders` pour l'API).
 
@@ -72,6 +93,7 @@ Ensuite, chaque `npm run deploy` publie la nouvelle version. Si `db/schema.sql` 
 - Vue d'ensemble administrateur : tous les événements, toutes les inscriptions, retrait d'un événement
 - Validation des organisateurs : tout le monde s'inscrit comme étudiant ; une demande « J'organise » (à l'inscription ou depuis le profil)
   arrive dans l'onglet Utilisateurs de l'admin, qui valide, refuse, ou retire le statut plus tard
+- Confirmation de l'adresse e-mail à la création du compte
 
 **Bonus déjà en place**
 - Filtres par catégorie et recherche
@@ -83,7 +105,7 @@ Ensuite, chaque `npm run deploy` publie la nouvelle version. Si `db/schema.sql` 
 ## Structure
 
 ```
-worker/        API (index.ts : routes, auth.ts : mots de passe et sessions)
+worker/        API (index.ts : routes, auth.ts : mots de passe et sessions, mail.ts : envoi SMTP)
 src/pages/     écrans (Explore, EventDetail, Tickets, Auth, Organizer, EventForm, Attendees, Admin, Profile)
 src/components écrans partagés (cartes, barre d'onglets, boutons)
 db/            schéma SQL, données de démo, remise à zéro
@@ -94,4 +116,5 @@ scripts/       génération des données de démo et des icônes PWA
 
 - Les images des événements de démo sont des photos aléatoires (picsum.photos) : à remplacer par de vraies affiches.
 - Pas d'envoi d'image : l'organisateur colle une URL d'image (sinon un visuel coloré par catégorie s'affiche).
-- Pas de notifications ni de rappels.
+- Pas de notifications ni de rappels (seul l'e-mail de confirmation est envoyé).
+- E-mails envoyés depuis une adresse @gmail.com : ils peuvent arriver dans les spams, à vérifier avant la démo.

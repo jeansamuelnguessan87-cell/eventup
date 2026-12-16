@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   email         TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT    NOT NULL,
   role          TEXT    NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'organizer', 'admin')),
+  email_verified_at TEXT, -- NULL until the user clicks the confirmation link
   created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
@@ -16,6 +17,14 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+-- One-time e-mail confirmation links (only the SHA-256 of the token is stored).
+CREATE TABLE IF NOT EXISTS email_tokens (
+  token_hash TEXT    PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens(user_id);
 
 -- Failed logins and signups, used to slow down brute-force attempts (rows older than 15 min are purged).
 CREATE TABLE IF NOT EXISTS auth_attempts (

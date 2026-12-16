@@ -22,6 +22,7 @@ type AdminUser = {
   email: string;
   role: Role;
   created_at: string;
+  email_verified: number;
   organizer_request: "pending" | "approved" | "rejected" | null;
   events_count: number;
 };
@@ -167,6 +168,7 @@ export default function Admin() {
                   </p>
                   <p className="truncate text-xs text-muted">
                     {u.email}
+                    {!u.email_verified && <span className="text-amber-400"> · e-mail non confirmé</span>}
                     {u.role === "organizer" && ` · ${u.events_count} événement${u.events_count > 1 ? "s" : ""}`}
                   </p>
                   {u.organizer_request === "pending" && <p className="mt-0.5 text-xs font-bold text-amber-400">Demande le statut organisateur</p>}
