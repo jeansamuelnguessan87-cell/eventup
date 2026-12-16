@@ -147,6 +147,30 @@ test("reviews only from participants, after the start", async () => {
   assert.equal(reviews.data.average, 4);
 });
 
+test("announcements to registered people", async () => {
+  const path = `/events/${futureEvent.id}/announcements`;
+  assert.equal((await users.hugo("POST", path, { body: "Hello" })).status, 403);
+  assert.equal((await users.sport("POST", path, { body: "Hello" })).status, 403);
+  const sent = await users.orga("POST", path, { body: "Room changed: B204" });
+  assert.equal(sent.status, 201);
+  assert.equal(sent.data.recipients, 1); // the friend who received the ticket
+  const notes = (await users.etudiant("GET", "/me/notifications/pending")).data.notifications;
+  assert.ok(notes.some((n) => n.url === `/events/${futureEvent.id}#announcements` && n.body === "Room changed: B204"));
+  const list = await anon("GET", path);
+  assert.equal(list.data.announcements[0].body, "Room changed: B204");
+  assert.equal(list.data.can_manage, false);
+  assert.equal((await users.orga("DELETE", `${path}/${list.data.announcements[0].id}`)).status, 200);
+  assert.equal((await anon("GET", path)).data.announcements.length, 0);
+});
+
+test("event pages carry link-preview tags", async () => {
+  const html = await (await fetch(`${BASE}/events/${futureEvent.id}`)).text();
+  assert.match(html, /<meta property="og:title" content="Test club \d+" \/>/);
+  assert.match(html, /og:image/);
+  assert.equal(html.match(/og:title/g).length, 1);
+  assert.match(html, /id="root"/);
+});
+
 test("admin numbers", async () => {
   assert.equal((await users.hugo("GET", "/admin/stats")).status, 403);
   const s = await users.admin("GET", "/admin/stats");

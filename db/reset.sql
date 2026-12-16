@@ -2,6 +2,7 @@
 DELETE FROM registrations;
 DELETE FROM sessions;
 DELETE FROM email_tokens;
+DELETE FROM event_announcements;
 DELETE FROM question_reports;
 DELETE FROM event_reviews;
 DELETE FROM event_questions;

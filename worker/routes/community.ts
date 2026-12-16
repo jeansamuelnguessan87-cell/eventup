@@ -1,5 +1,5 @@
 // Attendance stats, public questions under events, reviews after the event.
-import { type Ctx, router, HttpError, body, str, idParam, me, requireUser, getEvent, canManage, origin, mail, notify, countAttempts, recordAttempts, requireVerified } from "../app";
+import { type Ctx, router, HttpError, body, str, idParam, me, requireUser, getEvent, canManage, origin, mail, notify, wakeDevices, countAttempts, recordAttempts, requireVerified } from "../app";
 
 export const routes = router();
 
@@ -43,6 +43,79 @@ routes.get("/events/:id/stats", async (c) => {
 // ---------- public questions under an event ----------
 
 export const MAX_QUESTIONS_PER_USER = 10; // per 15 minutes
+
+// ---------- announcements from the organizer ----------
+
+// A Worker request may open only a few dozen outside connections (push services, mail server):
+// every recipient gets the notification in the app, the first ones also a push and an e-mail.
+const MAX_PUSH = 25;
+const MAX_MAILS = 20;
+
+routes.get("/events/:id/announcements", async (c) => {
+  const ev = await getEvent(c, idParam(c));
+  const { results } = await c.env.DB.prepare(
+    `SELECT a.id, a.body, a.created_at, a.recipients, u.name AS author
+     FROM event_announcements a LEFT JOIN users u ON u.id = a.user_id
+     WHERE a.event_id = ? ORDER BY a.created_at DESC LIMIT 20`,
+  ).bind(ev.id).all();
+  return c.json({ announcements: results, can_manage: canManage(me(c), ev) });
+});
+
+// The event's organizer (or an admin) writes to everyone registered: notification, e-mail, and the event page.
+routes.post("/events/:id/announcements", async (c) => {
+  const user = requireUser(c, "organizer", "admin");
+  const ev = await getEvent(c, idParam(c));
+  if (!canManage(user, ev)) throw new HttpError(403, "Seul l'organisateur de l'événement peut écrire aux inscrits");
+  const data = await body(c);
+  const text = str(data.body, "message", 2, 500);
+  const statuses = data.include_waitlist === true ? ["confirmed", "waitlist"] : ["confirmed"];
+  const key = `announce:${ev.id}`;
+  if ((await countAttempts(c, key)) >= 3) throw new HttpError(429, "3 messages par quart d'heure au plus pour un événement");
+  await recordAttempts(c, key);
+
+  const db = c.env.DB;
+  const inStatus = `r.status IN (${statuses.map(() => "?").join(", ")})`;
+  const title = `📣 ${ev.title}`;
+  const url = `/events/${ev.id}#announcements`;
+  const [created, inserted, people, devices] = await db.batch([
+    db.prepare("INSERT INTO event_announcements (event_id, user_id, body) VALUES (?, ?, ?)").bind(ev.id, user.id, text),
+    db.prepare(
+      `INSERT INTO notifications (user_id, title, body, url)
+       SELECT r.user_id, ?, ?, ? FROM registrations r WHERE r.event_id = ? AND ${inStatus} AND r.user_id != ?`,
+    ).bind(title, text, url, ev.id, ...statuses, user.id),
+    db.prepare(
+      `SELECT u.name, u.email FROM registrations r JOIN users u ON u.id = r.user_id
+       WHERE r.event_id = ? AND ${inStatus} AND r.user_id != ? ORDER BY r.created_at LIMIT ${MAX_MAILS}`,
+    ).bind(ev.id, ...statuses, user.id),
+    db.prepare(
+      `SELECT p.endpoint FROM push_subscriptions p JOIN registrations r ON r.user_id = p.user_id
+       WHERE r.event_id = ? AND ${inStatus} AND r.user_id != ? LIMIT ${MAX_PUSH}`,
+    ).bind(ev.id, ...statuses, user.id),
+  ]);
+  const recipients = inserted.meta.changes;
+  await db.prepare("UPDATE event_announcements SET recipients = ? WHERE id = ?").bind(recipients, created.meta.last_row_id).run();
+  if (c.env.VAPID_PRIVATE_KEY) {
+    wakeDevices(c.env, (p) => c.executionCtx.waitUntil(p), (devices.results as { endpoint: string }[]).map((d) => d.endpoint));
+  }
+  for (const p of people.results as { name: string; email: string }[]) {
+    mail(c, p.email, {
+      subject: `Message de l'organisateur : ${ev.title}`,
+      greeting: `Salut ${p.name.split(" ")[0]},`,
+      lines: [`${user.name} a un message pour les inscrits de « ${ev.title} » :`, text],
+      button: { label: "Voir l'événement", url: `${origin(c)}${url}` },
+      footer: "Tu reçois ce message parce que tu es inscrit à cet événement.",
+    });
+  }
+  return c.json({ ok: true, recipients }, 201);
+});
+
+routes.delete("/events/:id/announcements/:aid", async (c) => {
+  const user = requireUser(c, "organizer", "admin");
+  const ev = await getEvent(c, idParam(c));
+  if (!canManage(user, ev)) throw new HttpError(403, "Accès refusé");
+  await c.env.DB.prepare("DELETE FROM event_announcements WHERE id = ? AND event_id = ?").bind(Number(c.req.param("aid")), ev.id).run();
+  return c.json({ ok: true });
+});
 
 routes.get("/events/:id/questions", async (c) => {
   const ev = await getEvent(c, idParam(c));

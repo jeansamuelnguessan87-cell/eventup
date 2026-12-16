@@ -8,12 +8,18 @@ import { routes as calendar } from "./routes/calendar";
 import { routes as pictures } from "./routes/pictures";
 import { routes as admin } from "./routes/admin";
 import { askReviews, sendReminders } from "./cron";
+import { eventPage } from "./share";
 
 const app = createApp();
 for (const r of [auth, events, notifications, community, calendar, pictures, admin]) app.route("/", r);
 
 export default {
-  fetch: app.fetch,
+  fetch(req, env, ctx) {
+    // /events/:id opened directly (or read by an app building a link preview): page with the event's tags.
+    const m = /^\/events\/(\d+)\/?$/.exec(new URL(req.url).pathname);
+    if (m && req.method === "GET") return eventPage(req, env, Number(m[1]));
+    return app.fetch(req, env, ctx);
+  },
   scheduled(_event, env, ctx) {
     ctx.waitUntil(sendReminders(env, (p) => ctx.waitUntil(p)));
     ctx.waitUntil(askReviews(env, (p) => ctx.waitUntil(p)));

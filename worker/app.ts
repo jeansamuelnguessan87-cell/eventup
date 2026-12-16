@@ -18,6 +18,8 @@ export type Bindings = {
   APP_URL?: string;
   // Push notifications (secret): VAPID private key as a JSON Web Key, see scripts/vapid-key.mjs.
   VAPID_PRIVATE_KEY?: string;
+  // The built site (index.html...), to add link-preview tags to event pages (see share.ts).
+  ASSETS: Fetcher;
 };
 export type AppEnv = { Bindings: Bindings; Variables: { user: User | null } };
 export type Ctx = Context<AppEnv>;
@@ -258,12 +260,17 @@ export async function notify(env: Bindings, waitUntil: (p: Promise<unknown>) => 
   await env.DB.prepare("INSERT INTO notifications (user_id, title, body, url) VALUES (?, ?, ?, ?)").bind(userId, n.title, n.body, n.url).run();
   if (!env.VAPID_PRIVATE_KEY) return;
   const { results } = await env.DB.prepare("SELECT endpoint FROM push_subscriptions WHERE user_id = ?").bind(userId).all<{ endpoint: string }>();
-  for (const { endpoint } of results) {
+  wakeDevices(env, waitUntil, results.map((r) => r.endpoint));
+}
+
+// Sends the (empty) push that makes the service worker fetch and show the pending notifications.
+export function wakeDevices(env: Bindings, waitUntil: (p: Promise<unknown>) => void, endpoints: string[]) {
+  for (const endpoint of endpoints) {
     waitUntil(
       sendPush(env, endpoint)
         .then((status) => {
           if (status === 404 || status === 410) return env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint = ?").bind(endpoint).run();
-          if (status >= 400) console.error(`push ${status} for user ${userId}`);
+          if (status >= 400) console.error(`push ${status}`);
         })
         .catch((err) => console.error("push failed:", err instanceof Error ? err.message : err)),
     );

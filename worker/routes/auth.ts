@@ -364,6 +364,8 @@ export async function deleteAccount(c: Ctx, target: { id: number; name: string }
     db.prepare("DELETE FROM event_reviews WHERE event_id IN (SELECT id FROM events WHERE organizer_id = ?)").bind(target.id),
     db.prepare("DELETE FROM question_reports WHERE question_id IN (SELECT q.id FROM event_questions q JOIN events e ON e.id = q.event_id WHERE e.organizer_id = ?1 OR q.user_id = ?1)").bind(target.id),
     db.prepare("DELETE FROM event_questions WHERE event_id IN (SELECT id FROM events WHERE organizer_id = ?)").bind(target.id),
+    db.prepare("DELETE FROM event_announcements WHERE event_id IN (SELECT id FROM events WHERE organizer_id = ?)").bind(target.id),
+    db.prepare("UPDATE event_announcements SET user_id = NULL WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM events WHERE organizer_id = ?").bind(target.id),
     db.prepare("DELETE FROM registrations WHERE user_id = ?").bind(target.id),
     db.prepare("DELETE FROM favorites WHERE user_id = ?").bind(target.id),

@@ -134,6 +134,8 @@ Avant chaque nouvelle version sur le Play Store, augmenter `versionCode` dans `a
 - Avis après l'événement (note de 1 à 5, commentaire, moyenne de l'organisateur) ; questions signalables, modérées dans la console admin
 - Céder son billet à un ami ; scan à l'entrée sans réseau (liste gardée sur le téléphone, envoi au retour du réseau)
 - Questions, avis et statistiques qui se mettent à jour tout seuls
+- Message de l'organisateur aux inscrits (notification, e-mail, affiché sur la page de l'événement)
+- Aperçu des liens partagés (photo, titre, date et lieu de l'événement sur WhatsApp, Instagram, Discord…)
 - Tests de l'API (`npm test`) lancés par GitHub à chaque pull request
 
 **Bonus déjà en place**
