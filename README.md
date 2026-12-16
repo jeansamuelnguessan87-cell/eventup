@@ -86,7 +86,7 @@ cd android
 ./gradlew assembleRelease bundleRelease   # APK : app/build/outputs/apk/release, AAB (Play Store) : app/build/outputs/bundle/release
 ```
 
-Avant chaque nouvelle version sur le Play Store, augmenter `appVersionCode` dans `android/app/build.gradle`.
+Avant chaque nouvelle version sur le Play Store, augmenter `versionCode` dans `android/app/build.gradle` (et `appVersionCode` dans `twa-manifest.json`).
 
 ## Sécurité
 

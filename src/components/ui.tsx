@@ -65,7 +65,7 @@ export function TabBar() {
               to={t.to}
               end={t.to === "/"}
               className={({ isActive }) =>
-                `flex min-w-16 flex-col items-center gap-1 px-2 py-1 text-[11px] font-semibold transition ${isActive ? "text-accent" : "text-muted hover:text-white"}`
+                `flex min-w-0 max-w-24 flex-1 flex-col items-center gap-1 whitespace-nowrap px-1 py-1 text-[11px] font-semibold transition ${isActive ? "text-accent" : "text-muted hover:text-white"}`
               }
             >
               <Icon name={t.icon} className="size-6" />
