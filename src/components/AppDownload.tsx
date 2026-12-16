@@ -4,7 +4,7 @@ import { detectPlatform, isInstalledApp } from "../platform";
 import { IosSteps } from "./IosInstall";
 
 const APK_URL = "/downloads/EventUp.apk";
-const APK_INFO = "Version 1.0.6 · 0,9 Mo · Android 7 et plus";
+const APK_INFO = "Version 1.0.7 · 0,9 Mo · Android 7 et plus";
 
 
 export function AndroidLogo({ className = "size-5" }: { className?: string }) {
