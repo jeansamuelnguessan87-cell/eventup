@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
 import { Button, ErrorNote, EventImage, Field, Icon, Page, Spinner, inputClass } from "../components/ui";
-import { api, CATEGORIES, isoToLocalInput, localInputToIso, type Category, type EventItem } from "../lib";
+import { api, CATEGORIES, isoToLocalInput, localInputToIso, uploadImage, type Category, type EventItem } from "../lib";
 
 type FormState = {
   title: string;
@@ -23,6 +23,9 @@ export default function EventForm() {
   const [registered, setRegistered] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [showUrl, setShowUrl] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!editing) return;
@@ -46,6 +49,22 @@ export default function EventForm() {
   if (!form) return <Page>{error ? <ErrorNote message={error} /> : <Spinner />}</Page>;
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm({ ...form, [key]: value });
+
+  const pickPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allows picking the same file again
+    if (!file) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const url = await uploadImage(file);
+      setForm((f) => f && { ...f, image_url: url });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -105,16 +124,42 @@ export default function EventForm() {
           <input className={inputClass} required minLength={2} maxLength={200} value={form.location} onChange={(e) => set("location", e.target.value)} placeholder="Amphi B, Campus Paris" />
         </Field>
 
-        <Field label="Image (URL)" hint="Lien https vers une image. Laissez vide pour un visuel automatique.">
-          <input className={inputClass} type="url" value={form.image_url} onChange={(e) => set("image_url", e.target.value)} placeholder="https://…" />
-        </Field>
+        {/* Not a <label>: a click anywhere in it would open the file picker. */}
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-bold uppercase tracking-wider text-muted">Photo</span>
+          <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,image/*" className="hidden" onChange={pickPhoto} />
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="ghost" loading={uploading} onClick={() => fileInput.current?.click()}>
+              <Icon name="image" className="size-4" />
+              {form.image_url ? "Changer la photo" : "Choisir une photo"}
+            </Button>
+            {form.image_url && (
+              <Button type="button" variant="danger" disabled={uploading} onClick={() => set("image_url", "")}>
+                Retirer
+              </Button>
+            )}
+          </div>
+          <button type="button" onClick={() => setShowUrl((v) => !v)} className="mt-2 self-start text-xs font-semibold text-muted underline">
+            {showUrl ? "Masquer le lien" : "Ou coller le lien d'une image"}
+          </button>
+          {showUrl && (
+            <input
+              className={`${inputClass} mt-2`}
+              type="url"
+              value={form.image_url.startsWith("/api/") ? "" : form.image_url}
+              onChange={(e) => set("image_url", e.target.value)}
+              placeholder="https://…"
+            />
+          )}
+          <span className="text-xs text-muted">Depuis votre téléphone ou votre ordinateur (JPEG, PNG, WebP). Sans photo, un visuel automatique s'affiche.</span>
+        </div>
 
         <Field label="Description">
           <textarea className={`${inputClass} min-h-32`} maxLength={5000} value={form.description} onChange={(e) => set("description", e.target.value)} placeholder="Programme, infos pratiques, dress code…" />
         </Field>
 
         <ErrorNote message={error} />
-        <Button type="submit" loading={busy} className="w-full">{editing ? "Enregistrer" : "Publier l'événement"}</Button>
+        <Button type="submit" loading={busy} disabled={uploading} className="w-full">{editing ? "Enregistrer" : "Publier l'événement"}</Button>
       </form>
     </Page>
   );

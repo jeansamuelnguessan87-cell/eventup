@@ -14,5 +14,9 @@
       "database_id": "47aa6506-cd95-4fa0-ac24-726e2eec3986"
     }
   ],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // Public address used in links of e-mails sent by the cron.
+  "vars": { "APP_URL": "https://eventup.albion-profit-scanner.workers.dev" },
+  // Day-before reminder e-mails (worker/index.ts, sendReminders).
+  "triggers": { "crons": ["0 * * * *"] }
 }

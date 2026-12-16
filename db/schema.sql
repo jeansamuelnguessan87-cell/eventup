@@ -66,6 +66,30 @@ CREATE TABLE IF NOT EXISTS registrations (
   status      TEXT    NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'waitlist', 'cancelled')),
   ticket_code TEXT    NOT NULL UNIQUE,
   created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  reminded_at   TEXT, -- day-before reminder e-mail sent
+  checked_in_at TEXT, -- ticket scanned at the entrance
   UNIQUE (user_id, event_id)
 );
 CREATE INDEX IF NOT EXISTS idx_registrations_event ON registrations(event_id, status);
+
+-- Uploaded event pictures (see db/migrations/002_images.sql).
+CREATE TABLE IF NOT EXISTS images (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  content_type TEXT    NOT NULL CHECK (content_type IN ('image/jpeg', 'image/png', 'image/webp')),
+  data         BLOB    NOT NULL,
+  uploaded_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- Password reset links and favorite events (see db/migrations/003_student_features.sql).
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT    PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS favorites (
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  event_id   INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (user_id, event_id)
+);

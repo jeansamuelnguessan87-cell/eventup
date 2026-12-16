@@ -2,8 +2,11 @@
 DELETE FROM registrations;
 DELETE FROM sessions;
 DELETE FROM email_tokens;
+DELETE FROM password_resets;
+DELETE FROM favorites;
 DELETE FROM auth_attempts;
 DELETE FROM organizer_requests;
 DELETE FROM events;
+DELETE FROM images;
 DELETE FROM users;
 DELETE FROM sqlite_sequence;

@@ -4,7 +4,7 @@ import { useAuth } from "../auth";
 import { Button, CategoryPill, ErrorNote, EventImage, Icon, PlacesInfo, Spinner, Empty, Page } from "../components/ui";
 import { api, fmtLong, fmtTime, placesLeft, type EventItem, type Registration } from "../lib";
 
-type Detail = { event: EventItem; my_registration: Registration | null; can_manage: boolean };
+type Detail = { event: EventItem; my_registration: Registration | null; can_manage: boolean; is_favorite: boolean };
 
 export default function EventDetail() {
   const { id } = useParams();
@@ -22,6 +22,20 @@ export default function EventDetail() {
       .catch((e) => (e.status === 404 ? setNotFound(true) : setError(e.message)));
   }, [id]);
   useEffect(load, [load]);
+
+  const toggleFavorite = async () => {
+    if (!data) return;
+    if (!user) return navigate(`/login?next=${encodeURIComponent(`/events/${id}`)}`);
+    const next = !data.is_favorite;
+    setData({ ...data, is_favorite: next }); // optimistic
+    try {
+      await api(`/events/${id}/favorite`, { method: next ? "POST" : "DELETE" });
+      flash(next ? "Ajouté aux favoris" : "Retiré des favoris");
+    } catch (e) {
+      setData({ ...data, is_favorite: !next });
+      setError((e as Error).message);
+    }
+  };
 
   const flash = (msg: string) => {
     setToast(msg);
@@ -88,9 +102,24 @@ export default function EventDetail() {
           <button onClick={() => (history.length > 1 ? navigate(-1) : navigate("/"))} className="flex size-10 items-center justify-center rounded-full bg-black/50 backdrop-blur" aria-label="Retour">
             <Icon name="back" />
           </button>
-          <button onClick={share} className="flex size-10 items-center justify-center rounded-full bg-black/50 backdrop-blur" aria-label="Partager">
-            <Icon name="share" />
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={toggleFavorite}
+              className={`flex size-10 items-center justify-center rounded-full bg-black/50 backdrop-blur ${data.is_favorite ? "text-accent" : ""}`}
+              aria-label={data.is_favorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+              aria-pressed={data.is_favorite}
+            >
+              <svg viewBox="0 0 24 24" className="size-5" fill={data.is_favorite ? "currentColor" : "none"} stroke="currentColor" strokeWidth={2} strokeLinejoin="round" aria-hidden>
+                <path d="M12 20.5s-7.5-4.6-9.4-9.3C1.3 7.8 3.4 4.5 6.8 4.5c2 0 3.4 1.1 4.2 2.4h2c.8-1.3 2.2-2.4 4.2-2.4 3.4 0 5.5 3.3 4.2 6.7-1.9 4.7-9.4 9.3-9.4 9.3Z" />
+              </svg>
+            </button>
+            <a href={`/api/events/${ev.id}/calendar.ics`} download className="flex size-10 items-center justify-center rounded-full bg-black/50 backdrop-blur" aria-label="Ajouter à mon agenda">
+              <Icon name="calendar" />
+            </a>
+            <button onClick={share} className="flex size-10 items-center justify-center rounded-full bg-black/50 backdrop-blur" aria-label="Partager">
+              <Icon name="share" />
+            </button>
+          </div>
         </div>
         <div className="absolute inset-x-0 bottom-0 px-4 pb-2">
           <CategoryPill category={ev.category} />
