@@ -70,6 +70,24 @@ elle s'active dès la seconde commande, sans redéployer. En local, elle est tou
 Pour tester l'envoi réel en local, mettre `SMTP_USER=...` et `SMTP_PASS=...` dans `.dev.vars` (ignoré par git).
 Les comptes de démo sont déjà confirmés.
 
+## App Android (Play Store)
+
+`android/` contient une app Android (Trusted Web Activity) qui ouvre le site en plein écran, sans barre de navigateur :
+mêmes comptes, mêmes données, et chaque `npm run deploy` met aussi l'app à jour. Identifiant : `com.eventupcampus.app`.
+
+- La clé de signature `android/eventup-release.keystore` et son mot de passe `android/keystore.local.properties`
+  ne sont pas dans git : les sauvegarder, sans eux plus aucune mise à jour possible.
+- `public/.well-known/assetlinks.json` contient l'empreinte de cette clé ; si Google Play re-signe l'app (Play App Signing),
+  ajouter aussi l'empreinte affichée dans la Play Console.
+- Construire (JDK 17+ et SDK Android dans `C:\Users\<vous>\Android\Sdk`, chemin dans `android/local.properties`) :
+
+```bash
+cd android
+./gradlew assembleRelease bundleRelease   # APK : app/build/outputs/apk/release, AAB (Play Store) : app/build/outputs/bundle/release
+```
+
+Avant chaque nouvelle version sur le Play Store, augmenter `appVersionCode` dans `android/app/build.gradle`.
+
 ## Sécurité
 
 - Mots de passe hachés (PBKDF2-SHA256, 100 000 itérations, sel aléatoire), jamais stockés en clair.
