@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import QRCode from "qrcode";
 import { useAuth } from "../auth";
+import { NotifyCard } from "../components/NotifyCard";
 import { Avatar, Empty, ErrorNote, EventCard, EventImage, Icon, Page, Spinner, Button } from "../components/ui";
 import { api, fmtLong, fmtTime, type Category, type EventItem } from "../lib";
 
@@ -40,6 +41,7 @@ export default function Tickets() {
   return (
     <Page>
       <h1 className="py-2 text-3xl font-black tracking-tight">Mes billets</h1>
+      <div className="mt-2 empty:hidden"><NotifyCard /></div>
       <div className="mt-3 inline-flex rounded-full bg-card p-1">
         {(["upcoming", "past", "favorites"] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={`rounded-full px-4 py-2 text-sm font-bold ${tab === t ? "bg-white text-ink" : "text-muted"}`}>

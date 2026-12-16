@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type User } from "./lib";
+import { forgetPushDevice, syncPush } from "./push";
 
 type AuthState = {
   user: User | null;
@@ -24,7 +25,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refresh().finally(() => setLoading(false));
   }, [refresh]);
 
+  // This phone's notifications follow whoever is signed in on it.
+  useEffect(() => {
+    if (user) syncPush();
+  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const logout = useCallback(async () => {
+    await forgetPushDevice();
     await api("/auth/logout", { method: "POST" }).catch(() => {});
     setUser(null);
   }, []);
