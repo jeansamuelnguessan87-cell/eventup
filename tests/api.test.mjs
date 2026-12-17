@@ -171,6 +171,50 @@ test("event pages carry link-preview tags", async () => {
   assert.match(html, /id="root"/);
 });
 
+test("student ideas: approval, support, then an event with priority", async () => {
+  const made = await users.hugo("POST", "/ideas", { title: `Idea ${Date.now()}`, category: "party", period: "a Thursday night" });
+  assert.equal(made.status, 201);
+  const id = made.data.idea.id;
+  assert.equal(made.data.idea.status, "pending");
+  // Hidden until an organizer approves it.
+  assert.equal((await users.etudiant("GET", `/ideas/${id}`)).status, 404);
+  assert.ok(!(await anon("GET", "/ideas")).data.ideas.some((i) => i.id === id));
+  assert.equal((await users.etudiant("POST", `/ideas/${id}/vote`)).status, 404);
+  assert.equal((await users.hugo("POST", `/ideas/${id}/approve`)).status, 403);
+  const approved = await users.orga("POST", `/ideas/${id}/approve`);
+  assert.equal(approved.status, 200);
+  assert.equal(approved.data.idea.status, "open");
+  const { threshold } = (await anon("GET", "/ideas")).data;
+  assert.equal(threshold, 4); // wrangler.jsonc, demo value
+  // Supporters until the threshold: hugo (author) + 3; admin stays out.
+  let last;
+  for (const u of ["etudiant", "sport", "orga"]) last = await users[u]("POST", `/ideas/${id}/vote`);
+  assert.equal(last.data.idea.votes, 4);
+  assert.equal(last.data.idea.status, "validated");
+  const notes = (await users.admin("GET", "/me/notifications/pending")).data.notifications;
+  assert.ok(notes.some((n) => n.url === "/organizer#ideas" && n.title.startsWith("💡 Idée validée")));
+  // An organizer turns it into an event: supporters register first for 24 h.
+  const start = Date.now() + 20 * day;
+  const input = { title: "From an idea", description: "", location: "Salle 2", category: "party", capacity: 10, image_url: "", starts_at: iso(start), idea_id: id };
+  assert.equal((await users.hugo("POST", "/events", input)).status, 403);
+  const ev = await users.sport("POST", "/events", input);
+  assert.equal(ev.status, 201);
+  assert.equal(ev.data.event.idea_id, id);
+  assert.equal((await users.orga("POST", "/events", input)).status, 409); // already taken
+  assert.equal((await anon("GET", `/ideas/${id}`)).data.idea.status, "done");
+  assert.equal((await users.admin("POST", `/events/${ev.data.event.id}/register`)).status, 409);
+  assert.equal((await users.etudiant("POST", `/events/${ev.data.event.id}/register`)).data.status, "confirmed");
+  const detail = await users.etudiant("GET", `/events/${ev.data.event.id}`);
+  assert.equal(detail.data.is_supporter, true);
+  assert.equal(detail.data.idea.votes, 4);
+  // Refusing a pending idea removes it and tells its author.
+  const other = await users.etudiant("POST", "/ideas", { title: `Refused ${Date.now()}`, category: "sport" });
+  assert.equal((await users.hugo("DELETE", `/ideas/${other.data.idea.id}`)).status, 403);
+  assert.equal((await users.orga("DELETE", `/ideas/${other.data.idea.id}`)).status, 200);
+  const etuNotes = (await users.etudiant("GET", "/me/notifications/pending")).data.notifications;
+  assert.ok(etuNotes.some((n) => n.title === "Idée non retenue"));
+});
+
 test("admin numbers", async () => {
   assert.equal((await users.hugo("GET", "/admin/stats")).status, 403);
   const s = await users.admin("GET", "/admin/stats");

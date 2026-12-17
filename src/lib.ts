@@ -25,6 +25,8 @@ export type EventItem = {
   organizer_id: number;
   organizer_name: string;
   status: "published" | "cancelled" | "removed";
+  idea_id?: number | null; // made from a student idea
+  priority_until?: string | null; // until then only the idea's supporters can register
   registered_count: number;
   waitlist_count: number;
 };

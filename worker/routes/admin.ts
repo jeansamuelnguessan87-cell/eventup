@@ -35,7 +35,9 @@ routes.get("/admin/stats", async (c) => {
             (SELECT COUNT(*) FROM event_questions) AS questions,
             (SELECT COUNT(DISTINCT question_id) FROM question_reports) AS reported_questions,
             (SELECT ROUND(AVG(rating), 1) FROM event_reviews) AS average_rating,
-            (SELECT COUNT(*) FROM event_reviews) AS reviews`,
+            (SELECT COUNT(*) FROM event_reviews) AS reviews,
+            (SELECT COUNT(*) FROM event_ideas) AS ideas,
+            (SELECT COUNT(*) FROM event_ideas WHERE status = 'done') AS ideas_done`,
   ).first();
   // New users, events and registrations per week (Monday to Sunday), last 8 weeks.
   const monday = new Date();
