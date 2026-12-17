@@ -34,7 +34,7 @@ export default function EventForm() {
   const [idea, setIdea] = useState<{ title: string; author: string | null; votes: number } | null>(null);
   useEffect(() => {
     if (!ideaId) return;
-    api<{ idea: { title: string; category: Category; period: string; pitch: string; author: string | null; votes: number; status: string } }>(`/ideas/${ideaId}`)
+    api<{ idea: { title: string; category: Category; period: string; pitch: string; location: string; images: string[]; author: string | null; votes: number; status: string } }>(`/ideas/${ideaId}`)
       .then(({ idea: i }) => {
         if (i.status !== "validated") return setError("Cette idée n'attend plus d'organisateur");
         setIdea(i);
@@ -42,6 +42,8 @@ export default function EventForm() {
           ...f,
           title: i.title,
           category: i.category,
+          location: i.location,
+          image_url: i.images[0] ?? f.image_url,
           description: [i.pitch, i.period && `Souhaité : ${i.period}.`, `Une idée proposée par ${i.author ?? "un étudiant"} et soutenue par ${i.votes} étudiants sur EventUp.`]
             .filter(Boolean)
             .join("\n\n"),

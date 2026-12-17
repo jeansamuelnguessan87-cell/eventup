@@ -171,7 +171,9 @@ CREATE TABLE IF NOT EXISTS event_ideas (
   title        TEXT    NOT NULL,
   category     TEXT    NOT NULL,
   period       TEXT    NOT NULL DEFAULT '',  -- "un jeudi soir en janvier"
-  pitch        TEXT    NOT NULL DEFAULT '',
+  pitch        TEXT    NOT NULL DEFAULT '',   -- the description, shown on the idea's page
+  location     TEXT    NOT NULL DEFAULT '',   -- where it would take place
+  images       TEXT    NOT NULL DEFAULT '[]', -- JSON array of /api/images/N or https:// URLs
   -- pending: waits for an organizer's approval before anyone else sees it
   status       TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'open', 'validated', 'done')),
   event_id     INTEGER REFERENCES events(id) ON DELETE SET NULL,

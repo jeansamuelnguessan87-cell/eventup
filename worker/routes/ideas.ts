@@ -1,6 +1,6 @@
 // Event ideas from students: anyone proposes, an organizer approves before it is shown, others say
 // "J'y vais"; past the threshold one organizer turns it into an event and the supporters register first.
-import { type Bindings, type Ctx, type User, CATEGORIES, router, HttpError, body, str, idParam, me, requireUser, requireVerified, countAttempts, recordAttempts, wakeDevices } from "../app";
+import { type Bindings, type Ctx, type User, CATEGORIES, isImageUrl, router, HttpError, body, str, idParam, me, requireUser, requireVerified, countAttempts, recordAttempts, wakeDevices } from "../app";
 
 export const routes = router();
 
@@ -9,12 +9,12 @@ export const PRIORITY_HOURS = 24; // head start of the supporters once the event
 export const ideaThreshold = (env: Bindings) => Math.max(2, Number(env.IDEA_THRESHOLD) || 15);
 
 const IDEA_SELECT = `
-  SELECT i.id, i.title, i.category, i.period, i.pitch, i.status, i.event_id, i.created_at, i.validated_at, i.user_id,
+  SELECT i.id, i.title, i.category, i.period, i.pitch, i.location, i.images, i.status, i.event_id, i.created_at, i.validated_at, i.user_id,
          u.name AS author, (SELECT COUNT(*) FROM idea_votes v WHERE v.idea_id = i.id) AS votes
   FROM event_ideas i LEFT JOIN users u ON u.id = i.user_id`;
 
 type IdeaRow = {
-  id: number; title: string; category: string; period: string; pitch: string; status: "pending" | "open" | "validated" | "done";
+  id: number; title: string; category: string; period: string; pitch: string; location: string; images: string; status: "pending" | "open" | "validated" | "done";
   event_id: number | null; created_at: string; validated_at: string | null; user_id: number | null; author: string | null; votes: number;
 };
 
@@ -46,10 +46,21 @@ function assertVisible(c: Ctx, i: IdeaRow) {
   if (i.status === "pending" && !isOrganizer(user) && user?.id !== i.user_id) throw new HttpError(404, "Idée introuvable");
 }
 
+function parseImages(json: string): string[] {
+  try {
+    const list = JSON.parse(json);
+    return Array.isArray(list) ? list.filter((u): u is string => typeof u === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export const MAX_IDEA_IMAGES = 4;
+
 function view(c: Ctx, i: IdeaRow, voted: boolean) {
   const user = me(c);
   return {
-    id: i.id, title: i.title, category: i.category, period: i.period, pitch: i.pitch, status: i.status,
+    id: i.id, title: i.title, category: i.category, period: i.period, pitch: i.pitch, location: i.location, images: parseImages(i.images), status: i.status,
     event_id: i.event_id, author: i.author, votes: i.votes, created_at: i.created_at, validated_at: i.validated_at,
     expires_at: new Date(Date.parse(i.created_at) + IDEA_DAYS * 86_400_000).toISOString(),
     voted,
@@ -94,12 +105,16 @@ routes.post("/ideas", async (c) => {
   if (!(CATEGORIES as readonly string[]).includes(category)) throw new HttpError(400, "Catégorie invalide");
   const title = str(data.title, "titre", 3, 80);
   const period = typeof data.period === "string" ? data.period.trim().slice(0, 80) : "";
-  const pitch = typeof data.pitch === "string" ? data.pitch.trim().slice(0, 300) : "";
+  const pitch = typeof data.pitch === "string" ? data.pitch.trim().slice(0, 3000) : "";
+  const location = str(data.location, "adresse", 3, 200);
+  const images = Array.isArray(data.images) ? data.images.filter((u): u is string => typeof u === "string").map((u) => u.trim()) : [];
+  if (images.length > MAX_IDEA_IMAGES) throw new HttpError(400, `${MAX_IDEA_IMAGES} photos au plus`);
+  if (images.some((u) => !isImageUrl(u))) throw new HttpError(400, "Photo invalide");
   const key = `idea:${user.id}`;
   if ((await countAttempts(c, key)) >= 3) throw new HttpError(429, "3 idées par quart d'heure au plus");
   await recordAttempts(c, key);
-  const res = await c.env.DB.prepare("INSERT INTO event_ideas (user_id, title, category, period, pitch) VALUES (?, ?, ?, ?, ?)")
-    .bind(user.id, title, category, period, pitch).run();
+  const res = await c.env.DB.prepare("INSERT INTO event_ideas (user_id, title, category, period, pitch, location, images) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(user.id, title, category, period, pitch, location, JSON.stringify(images)).run();
   const id = Number(res.meta.last_row_id);
   await c.env.DB.prepare("INSERT INTO idea_votes (idea_id, user_id) VALUES (?, ?)").bind(id, user.id).run(); // the author is in
   if (isOrganizer(user)) {
