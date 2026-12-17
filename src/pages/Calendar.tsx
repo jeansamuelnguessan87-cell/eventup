@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useAuth } from "../auth";
+import { useLive } from "../live";
 import { api, CATEGORIES, fmtTime, type Category, type EventItem } from "../lib";
 import { Icon, Page } from "../components/ui";
 
@@ -108,14 +109,24 @@ export default function Calendar() {
     update({ hide: [...next].join(",") || null });
   };
 
-  useEffect(() => {
-    setAll(null);
-    api<{ events: EventItem[]; mine: number[] }>(`/calendar?from=${from.toISOString()}&to=${to.toISOString()}`)
+  // Loaded for the period shown, then kept up to date (new event, date changed, cancelled)
+  // every 30 s while visible, and at once when the user comes back to the app.
+  const fromMs = from.getTime();
+  const toMs = to.getTime();
+  const period = useRef("");
+  const load = useCallback(() => {
+    const key = `${fromMs}-${toMs}`;
+    period.current = key;
+    return api<{ events: EventItem[]; mine: number[] }>(`/calendar?from=${new Date(fromMs).toISOString()}&to=${new Date(toMs).toISOString()}`)
       .then((r) => {
+        if (period.current !== key) return; // the user moved to another period meanwhile
         setAll(r.events);
         setMine(r.mine);
+        setError(null);
       }, (e: Error) => setError(e.message));
-  }, [from.getTime(), to.getTime(), user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fromMs, toMs, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setAll(null), [fromMs, toMs]);
+  useLive(load, 30_000);
 
   const events = all && all.filter((e) => !hidden.has(e.category) && (!onlyMine || mine.includes(e.id)));
 
