@@ -4,6 +4,7 @@ import { Avatar, Button, Empty, ErrorNote, Icon, Page, PlacesInfo, Spinner } fro
 import { api, fmtLong, fmtTime, type EventItem } from "../lib";
 import { STATUS_LABEL } from "./Organizer";
 import { AttendanceStats } from "../components/AttendanceStats";
+import { AnnounceForm } from "../components/Announcements";
 
 type Attendee = {
   id: number;
@@ -66,6 +67,7 @@ export default function Attendees() {
       </div>
 
       <AttendanceStats eventId={ev.id} />
+      {ev.status === "published" && <AnnounceForm eventId={ev.id} confirmed={confirmed.length} waitlist={waitlist.length} />}
 
       <h2 className="mb-3 mt-6 text-lg font-black">
         Inscrits ({confirmed.length})

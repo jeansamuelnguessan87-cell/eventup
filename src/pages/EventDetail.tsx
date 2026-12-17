@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { useAuth } from "../auth";
 import { Questions } from "../components/Questions";
 import { Reviews } from "../components/Reviews";
+import { Announcements } from "../components/Announcements";
 import { Button, CategoryPill, ErrorNote, EventImage, Icon, PlacesInfo, Spinner, Empty, Page } from "../components/ui";
 import { api, fmtLong, fmtTime, placesLeft, type EventItem, type Registration } from "../lib";
 
@@ -24,6 +25,14 @@ export default function EventDetail() {
       .catch((e) => (e.status === 404 ? setNotFound(true) : setError(e.message)));
   }, [id]);
   useEffect(load, [load]);
+  // Tab title: the event's name here, back to "EventUp" when leaving the page.
+  const pageTitle = data?.event.title;
+  useEffect(() => {
+    if (pageTitle) document.title = `${pageTitle} · EventUp`;
+    return () => {
+      document.title = "EventUp";
+    };
+  }, [pageTitle]);
 
   const toggleFavorite = async () => {
     if (!data) return;
@@ -159,6 +168,8 @@ export default function EventDetail() {
             <p className="whitespace-pre-line leading-relaxed text-white/90">{ev.description}</p>
           </section>
         )}
+
+        <Announcements eventId={ev.id} />
 
         <Reviews eventId={ev.id} organizer={ev.organizer_name} />
 
