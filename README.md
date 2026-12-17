@@ -136,6 +136,7 @@ Avant chaque nouvelle version sur le Play Store, augmenter `versionCode` dans `a
 - Questions, avis et statistiques qui se mettent à jour tout seuls
 - Message de l'organisateur aux inscrits (notification, e-mail, affiché sur la page de l'événement)
 - Aperçu des liens partagés (photo, titre, date et lieu de l'événement sur WhatsApp, Instagram, Discord…)
+- Idées des étudiants : un étudiant propose, un organisateur valide, les autres votent « J'y vais » ; au seuil, un organisateur en fait un événement en un clic et les soutiens s'inscrivent en priorité 24 h (`db/demo-ideas.sql` pour la démo)
 - Tests de l'API (`npm test`) lancés par GitHub à chaque pull request
 
 **Bonus déjà en place**

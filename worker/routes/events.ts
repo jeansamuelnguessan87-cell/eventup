@@ -2,6 +2,7 @@
 import { newTicketCode } from "../auth";
 import { fmtWhen } from "../emails";
 import { type Ctx, CATEGORIES, LISTING_GRACE_MS, router, HttpError, body, str, idParam, me, requireUser, EVENT_SELECT, type EventRow, getEvent, canManage, parseEventInput, promoteWaitlist, origin, mail, sendTicketMail, notify, countAttempts, recordAttempts, requireVerified, isVerified } from "../app";
+import { checkPriority, isSupporter, linkIdeaToEvent } from "./ideas";
 
 export const routes = router();
 
@@ -43,11 +44,19 @@ routes.get("/events/:id", async (c) => {
   const favorite = user
     ? await c.env.DB.prepare("SELECT 1 FROM favorites WHERE user_id = ? AND event_id = ?").bind(user.id, ev.id).first()
     : null;
+  const idea = ev.idea_id
+    ? await c.env.DB.prepare(
+        `SELECT i.id, u.name AS author, (SELECT COUNT(*) FROM idea_votes v WHERE v.idea_id = i.id) AS votes
+         FROM event_ideas i LEFT JOIN users u ON u.id = i.user_id WHERE i.id = ?`,
+      ).bind(Number(ev.idea_id)).first()
+    : null;
   return c.json({
     event: ev,
     my_registration: mine && mine.status !== "cancelled" ? mine : null,
     can_manage: canManage(user, ev),
     is_favorite: Boolean(favorite),
+    idea,
+    is_supporter: await isSupporter(c, ev.idea_id, user?.id),
   });
 });
 
@@ -58,6 +67,7 @@ routes.post("/events/:id/register", async (c) => {
   requireVerified(user);
   const ev = await getEvent(c, idParam(c));
   if (ev.status !== "published") throw new HttpError(409, "Cet événement n'est plus ouvert aux inscriptions");
+  await checkPriority(c, ev, user.id);
 
   const existing = await c.env.DB.prepare("SELECT status FROM registrations WHERE user_id = ? AND event_id = ?")
     .bind(user.id, ev.id).first<{ status: string }>();
@@ -179,6 +189,12 @@ routes.post("/events", async (c) => {
   const e = parseEventInput(data);
   const repeat = Number(data.repeat_weeks ?? 0);
   if (!Number.isInteger(repeat) || repeat < 0 || repeat > 12) throw new HttpError(400, "Répétition : 12 semaines au plus");
+  // Made from a validated student idea: checked before creating anything.
+  const ideaId = data.idea_id ? Number(data.idea_id) : null;
+  if (ideaId) {
+    const idea = await c.env.DB.prepare("SELECT status FROM event_ideas WHERE id = ?").bind(ideaId).first<{ status: string }>();
+    if (idea?.status !== "validated") throw new HttpError(409, "Cette idée n'attend plus d'organisateur");
+  }
   const week = 7 * 86_400_000;
   const shifted = (iso: string | null, i: number) => (iso ? new Date(Date.parse(iso) + i * week).toISOString() : null);
   const results = await c.env.DB.batch(
@@ -189,7 +205,9 @@ routes.post("/events", async (c) => {
       ).bind(e.title, e.description, shifted(e.starts_at, i), shifted(e.ends_at, i), e.location, e.category, e.image_url, e.capacity, user.id),
     ),
   );
-  return c.json({ event: await getEvent(c, Number(results[0].meta.last_row_id)), created: results.length }, 201);
+  const firstId = Number(results[0].meta.last_row_id);
+  if (ideaId) await linkIdeaToEvent(c, ideaId, firstId);
+  return c.json({ event: await getEvent(c, firstId), created: results.length }, 201);
 });
 
 routes.put("/events/:id", async (c) => {

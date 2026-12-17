@@ -16,6 +16,8 @@ export type Bindings = {
   SMTP_PASS?: string;
   // Public address of the site, for links in e-mails sent by the cron (no request to read it from).
   APP_URL?: string;
+  // Supporters needed before an event idea is passed on to the organizers (default 15).
+  IDEA_THRESHOLD?: string;
   // Push notifications (secret): VAPID private key as a JSON Web Key, see scripts/vapid-key.mjs.
   VAPID_PRIVATE_KEY?: string;
   // The built site (index.html...), to add link-preview tags to event pages (see share.ts).
@@ -98,7 +100,7 @@ export function requireUser(c: Ctx, ...roles: Role[]) {
 }
 
 export const EVENT_SELECT = `
-  SELECT e.id, e.title, e.description, e.starts_at, e.ends_at, e.location, e.category, e.image_url,
+  SELECT e.id, e.title, e.description, e.starts_at, e.ends_at, e.location, e.category, e.image_url, e.idea_id, e.priority_until,
          e.capacity, e.organizer_id, e.status, e.created_at, u.name AS organizer_name,
          (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'confirmed') AS registered_count,
          (SELECT COUNT(*) FROM registrations r WHERE r.event_id = e.id AND r.status = 'waitlist')  AS waitlist_count

@@ -7,11 +7,12 @@ import { routes as community } from "./routes/community";
 import { routes as calendar } from "./routes/calendar";
 import { routes as pictures } from "./routes/pictures";
 import { routes as admin } from "./routes/admin";
+import { routes as ideas } from "./routes/ideas";
 import { askReviews, sendReminders } from "./cron";
 import { eventPage } from "./share";
 
 const app = createApp();
-for (const r of [auth, events, notifications, community, calendar, pictures, admin]) app.route("/", r);
+for (const r of [auth, events, notifications, community, calendar, pictures, admin, ideas]) app.route("/", r);
 
 export default {
   fetch(req, env, ctx) {

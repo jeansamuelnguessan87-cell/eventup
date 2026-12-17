@@ -8,7 +8,7 @@
     "build": "npm run typecheck && vite build",
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && wrangler deploy",
-    "db:local": "wrangler d1 execute eventup-db --local --file=db/schema.sql && wrangler d1 execute eventup-db --local --file=db/seed.sql",
+    "db:local": "wrangler d1 execute eventup-db --local --file=db/schema.sql && wrangler d1 execute eventup-db --local --file=db/seed.sql && wrangler d1 execute eventup-db --local --file=db/demo-ideas.sql",
     "db:remote": "wrangler d1 execute eventup-db --remote --file=db/schema.sql && wrangler d1 execute eventup-db --remote --file=db/seed.sql",
     "seed:gen": "node scripts/gen-seed.mjs",
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json",

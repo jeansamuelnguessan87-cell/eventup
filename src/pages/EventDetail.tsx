@@ -7,7 +7,10 @@ import { Announcements } from "../components/Announcements";
 import { Button, CategoryPill, ErrorNote, EventImage, Icon, PlacesInfo, Spinner, Empty, Page } from "../components/ui";
 import { api, fmtLong, fmtTime, placesLeft, type EventItem, type Registration } from "../lib";
 
-type Detail = { event: EventItem; my_registration: Registration | null; can_manage: boolean; is_favorite: boolean };
+type Detail = {
+  event: EventItem; my_registration: Registration | null; can_manage: boolean; is_favorite: boolean;
+  idea: { id: number; author: string | null; votes: number } | null; is_supporter: boolean;
+};
 
 export default function EventDetail() {
   const { id } = useParams();
@@ -146,6 +149,18 @@ export default function EventDetail() {
       </div>
 
       <div className="flex flex-col gap-6 px-4 pt-4">
+        {data.idea && (
+          <Link to={`/ideas#idea-${data.idea.id}`} className="rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
+            💡 <b>Idée de {data.idea.author ?? "un étudiant"}</b>, soutenue par {data.idea.votes} étudiants avant d'exister.
+            {ev.priority_until && Date.parse(ev.priority_until) > Date.now() && !reg && (
+              <span className="mt-1 block font-semibold">
+                {data.is_supporter
+                  ? "Tu l'as soutenue : inscris-toi en priorité !"
+                  : `Inscriptions ouvertes à tous ${new Intl.DateTimeFormat("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" }).format(new Date(ev.priority_until))}.`}
+              </span>
+            )}
+          </Link>
+        )}
         {closed && (
           <p className="rounded-2xl bg-red-500/10 px-4 py-3 text-sm font-bold text-red-400">
             {ev.status === "cancelled" ? "Cet événement a été annulé par l'organisateur." : "Cet événement a été retiré."}

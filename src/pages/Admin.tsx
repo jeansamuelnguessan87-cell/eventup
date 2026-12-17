@@ -41,6 +41,8 @@ type Stats = {
   reported_questions: number;
   average_rating: number | null;
   reviews: number;
+  ideas: number;
+  ideas_done: number;
 };
 type Weekly = { weeks: string[]; series: { users: number[]; events: number[]; registrations: number[] } };
 type Tab = "users" | "events" | "registrations" | "questions";
@@ -205,6 +207,7 @@ export default function Admin() {
           <Stat value={stats.organizers} label="organisateurs" />
           <Stat value={stats.checked_in} label="entrées scannées" />
           <Stat value={stats.questions} label="questions posées" />
+          <Stat value={stats.ideas_done} label={`idée${stats.ideas_done > 1 ? "s" : ""} devenue${stats.ideas_done > 1 ? "s" : ""} événement · sur ${stats.ideas} proposée${stats.ideas > 1 ? "s" : ""}`} />
           <Stat value={stats.reviews} label={stats.average_rating != null ? `avis · ${stats.average_rating.toLocaleString("fr-FR")} ★ en moyenne` : "avis"} />
         </div>
       )}

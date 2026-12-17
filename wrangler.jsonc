@@ -18,7 +18,12 @@
   ],
   "observability": { "enabled": true },
   // Public address used in links of e-mails sent by the cron.
-  "vars": { "APP_URL": "https://eventup.albion-profit-scanner.workers.dev" },
+  "vars": {
+    "APP_URL": "https://eventup.albion-profit-scanner.workers.dev",
+    // Supporters ("J'y vais") an event idea needs before it goes to the organizers:
+    // 4 for the hackathon demo (few accounts), 15 or more for a real campus.
+    "IDEA_THRESHOLD": "4"
+  },
   // Day-before reminder e-mails (worker/index.ts, sendReminders).
   "triggers": { "crons": ["0 * * * *"] }
 }

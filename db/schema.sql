@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS events (
   description  TEXT    NOT NULL DEFAULT '',
   starts_at    TEXT    NOT NULL, -- ISO 8601, UTC
   ends_at      TEXT,             -- ISO 8601, UTC; NULL: shown as 2 hours
+  idea_id      INTEGER,          -- the student idea this event comes from (event_ideas)
+  priority_until TEXT,           -- until then, only the idea's supporters can register
   location     TEXT    NOT NULL,
   category     TEXT    NOT NULL CHECK (category IN ('party', 'talk', 'sport', 'workshop', 'outing', 'tournament')),
   image_url    TEXT    NOT NULL DEFAULT '',
@@ -162,3 +164,25 @@ CREATE TABLE IF NOT EXISTS event_announcements (
   created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_announcements_event ON event_announcements(event_id, created_at);
+
+CREATE TABLE IF NOT EXISTS event_ideas (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id      INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  title        TEXT    NOT NULL,
+  category     TEXT    NOT NULL,
+  period       TEXT    NOT NULL DEFAULT '',  -- "un jeudi soir en janvier"
+  pitch        TEXT    NOT NULL DEFAULT '',
+  -- pending: waits for an organizer's approval before anyone else sees it
+  status       TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'open', 'validated', 'done')),
+  event_id     INTEGER REFERENCES events(id) ON DELETE SET NULL,
+  validated_at TEXT,
+  created_at   TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ideas_status ON event_ideas(status, created_at);
+
+CREATE TABLE IF NOT EXISTS idea_votes (
+  idea_id    INTEGER NOT NULL REFERENCES event_ideas(id) ON DELETE CASCADE,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (idea_id, user_id)
+);

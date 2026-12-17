@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { Button, ErrorNote, EventImage, Field, Icon, Page, Spinner, inputClass } from "../components/ui";
 import { api, CATEGORIES, isoToLocalInput, localInputToIso, uploadImage, type Category, type EventItem } from "../lib";
 
@@ -28,6 +28,27 @@ export default function EventForm() {
   const [uploading, setUploading] = useState(false);
   const [showUrl, setShowUrl] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  // "Je m'en occupe" on a validated student idea: the form starts from it.
+  const [params] = useSearchParams();
+  const ideaId = editing ? null : Number(params.get("idea")) || null;
+  const [idea, setIdea] = useState<{ title: string; author: string | null; votes: number } | null>(null);
+  useEffect(() => {
+    if (!ideaId) return;
+    api<{ idea: { title: string; category: Category; period: string; pitch: string; author: string | null; votes: number; status: string } }>(`/ideas/${ideaId}`)
+      .then(({ idea: i }) => {
+        if (i.status !== "validated") return setError("Cette idée n'attend plus d'organisateur");
+        setIdea(i);
+        setForm((f) => f && {
+          ...f,
+          title: i.title,
+          category: i.category,
+          description: [i.pitch, i.period && `Souhaité : ${i.period}.`, `Une idée proposée par ${i.author ?? "un étudiant"} et soutenue par ${i.votes} étudiants sur EventUp.`]
+            .filter(Boolean)
+            .join("\n\n"),
+        });
+      })
+      .catch((e) => setError(e.message));
+  }, [ideaId]);
 
   useEffect(() => {
     if (!editing) return;
@@ -81,6 +102,7 @@ export default function EventForm() {
         ends_at: form.ends_at ? localInputToIso(form.ends_at) : null,
         capacity: Number(form.capacity),
         repeat_weeks: editing ? 0 : Number(form.repeat_weeks),
+        ...(idea && ideaId ? { idea_id: ideaId } : {}),
       };
       const r = await api<{ event: EventItem }>(editing ? `/events/${id}` : "/events", { method: editing ? "PUT" : "POST", body: payload });
       navigate(`/events/${r.event.id}`, { replace: true });
@@ -98,6 +120,13 @@ export default function EventForm() {
         </button>
         <h1 className="text-2xl font-black tracking-tight">{editing ? "Modifier l'événement" : "Nouvel événement"}</h1>
       </div>
+
+      {idea && (
+        <p className="mt-3 rounded-2xl border border-accent/50 bg-accent/10 px-4 py-3 text-sm">
+          💡 Idée de <b>{idea.author ?? "un étudiant"}</b> : ajoute la date, le lieu et le nombre de places. À la publication, les <b>{idea.votes} étudiants</b> qui
+          l'ont soutenue sont prévenus et ont 24 h pour s'inscrire avant tout le monde.
+        </p>
+      )}
 
       <form onSubmit={submit} className="mt-4 flex flex-col gap-5">
         <EventImage event={{ image_url: form.image_url, category: form.category, title: form.title }} className="aspect-[16/9] w-full rounded-3xl" key={form.image_url} />

@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router";
 import { useAuth } from "../auth";
 import { DateBadge, Empty, ErrorNote, EventCard, EventImage, Icon, Logo, Page, PlacesInfo, Spinner, CategoryPill, inputClass } from "../components/ui";
 import { api, CATEGORIES, fmtTime, fmtWeekday, type EventItem } from "../lib";
+import { IdeaCard } from "../components/Ideas";
+import { useIdeas } from "./Ideas";
 
 export default function Explore() {
   const { user } = useAuth();
@@ -42,6 +44,8 @@ export default function Explore() {
   };
 
   const filtering = !!category || !!params.get("q");
+  const ideas = useIdeas();
+  const shownIdeas = (ideas.data?.ideas ?? []).filter((i) => i.status === "open" || i.status === "validated").slice(0, 6);
   const [featured, ...rest] = events ?? [];
 
   return (
@@ -87,6 +91,30 @@ export default function Explore() {
           </button>
         ))}
       </div>
+
+      {!filtering && (
+        <section className="mt-6">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="text-xl font-black">💡 Idées des étudiants</h2>
+            <Link to="/ideas" className="text-sm font-bold text-accent">
+              Tout voir →
+            </Link>
+          </div>
+          <div className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-1">
+            {shownIdeas.map((i) => (
+              <IdeaCard key={i.id} idea={i} threshold={ideas.data!.threshold} onChange={(n) => ideas.replace(i.id, n)} compact />
+            ))}
+            <Link
+              to="/ideas"
+              className="flex w-56 shrink-0 flex-col items-center justify-center gap-2 rounded-3xl border border-dashed border-line p-4 text-center"
+            >
+              <span className="text-3xl">💡</span>
+              <span className="font-black">Proposer une idée</span>
+              <span className="text-xs text-muted">Ce que tu aimerais voir sur le campus</span>
+            </Link>
+          </div>
+        </section>
+      )}
 
       <div className="mt-6">
         <ErrorNote message={error} />
