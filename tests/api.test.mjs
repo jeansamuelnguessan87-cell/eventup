@@ -192,7 +192,7 @@ test("student ideas: approval, support, then an event with priority", async () =
   assert.equal(last.data.idea.votes, 4);
   assert.equal(last.data.idea.status, "validated");
   const notes = (await users.admin("GET", "/me/notifications/pending")).data.notifications;
-  assert.ok(notes.some((n) => n.url === `/ideas#idea-${id}` && n.title.startsWith("💡 Idée validée")));
+  assert.ok(notes.some((n) => n.url === "/organizer#ideas" && n.title.startsWith("💡 Idée validée")));
   // An organizer turns it into an event: supporters register first for 24 h.
   const start = Date.now() + 20 * day;
   const input = { title: "From an idea", description: "", location: "Salle 2", category: "party", capacity: 10, image_url: "", starts_at: iso(start), idea_id: id };

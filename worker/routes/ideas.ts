@@ -109,7 +109,7 @@ routes.post("/ideas", async (c) => {
     await notifyMany(c, "SELECT id FROM users WHERE role IN ('organizer', 'admin')", [], {
       title: "💡 Nouvelle idée à valider",
       body: `« ${title} », proposée par ${user.name}`,
-      url: `/ideas#idea-${id}`,
+      url: "/organizer#ideas",
     });
   }
   return c.json({ idea: view(c, await getIdea(c, id), true) }, 201);
@@ -151,7 +151,7 @@ routes.post("/ideas/:id/vote", async (c) => {
     await notifyMany(c, "SELECT id FROM users WHERE role IN ('organizer', 'admin')", [], {
       title: `💡 Idée validée : ${idea.title}`,
       body: `${threshold} étudiants veulent y aller. Qui s'en occupe ?`,
-      url: `/ideas#idea-${idea.id}`,
+      url: "/organizer#ideas",
     });
     if (idea.user_id) {
       await notifyMany(c, "SELECT ? AS id", [idea.user_id], {
