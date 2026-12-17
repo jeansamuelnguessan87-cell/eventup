@@ -7,7 +7,7 @@
     "not_found_handling": "single-page-application",
     "binding": "ASSETS",
     // /events/* too: the Worker adds link-preview tags to event pages (worker/share.ts).
-    "run_worker_first": ["/api/*", "/events/*"]
+    "run_worker_first": ["/api/*", "/events/*", "/ideas/*"]
   },
   "d1_databases": [
     {

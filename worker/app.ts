@@ -121,6 +121,9 @@ export function canManage(user: User | null, ev: EventRow) {
   return !!user && (user.role === "admin" || (user.role === "organizer" && ev.organizer_id === user.id));
 }
 
+// A photo sent with /api/uploads, or an https:// URL.
+export const isImageUrl = (u: string) => /^https:\/\/\S+$/.test(u) || /^\/api\/images\/\d+$/.test(u);
+
 export function parseEventInput(data: Record<string, unknown>) {
   const startsAt = new Date(String(data.starts_at ?? ""));
   if (Number.isNaN(startsAt.getTime())) throw new HttpError(400, "Date invalide");
@@ -129,7 +132,7 @@ export function parseEventInput(data: Record<string, unknown>) {
   const capacity = Number(data.capacity);
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > 100_000) throw new HttpError(400, "Nombre de places invalide");
   const imageUrl = typeof data.image_url === "string" ? data.image_url.trim() : "";
-  if (imageUrl && !/^https:\/\/\S+$/.test(imageUrl) && !/^\/api\/images\/\d+$/.test(imageUrl)) {
+  if (imageUrl && !isImageUrl(imageUrl)) {
     throw new HttpError(400, "L'image doit être une photo envoyée ou une URL https://");
   }
   let endsAt: string | null = null;

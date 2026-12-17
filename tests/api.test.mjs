@@ -172,8 +172,13 @@ test("event pages carry link-preview tags", async () => {
 });
 
 test("student ideas: approval, support, then an event with priority", async () => {
-  const made = await users.hugo("POST", "/ideas", { title: `Idea ${Date.now()}`, category: "party", period: "a Thursday night" });
+  const base = { title: `Idea ${Date.now()}`, category: "party", period: "a Thursday night", location: "Main hall, campus", pitch: "Long text\n\nSecond part" };
+  assert.equal((await users.hugo("POST", "/ideas", { ...base, location: "" })).status, 400); // the address is required
+  assert.equal((await users.hugo("POST", "/ideas", { ...base, images: ["javascript:alert(1)"] })).status, 400);
+  const made = await users.hugo("POST", "/ideas", { ...base, images: ["https://picsum.photos/seed/x/800/500"] });
   assert.equal(made.status, 201);
+  assert.equal(made.data.idea.location, "Main hall, campus");
+  assert.deepEqual(made.data.idea.images, ["https://picsum.photos/seed/x/800/500"]);
   const id = made.data.idea.id;
   assert.equal(made.data.idea.status, "pending");
   // Hidden until an organizer approves it.
@@ -204,11 +209,15 @@ test("student ideas: approval, support, then an event with priority", async () =
   assert.equal((await anon("GET", `/ideas/${id}`)).data.idea.status, "done");
   assert.equal((await users.admin("POST", `/events/${ev.data.event.id}/register`)).status, 409);
   assert.equal((await users.etudiant("POST", `/events/${ev.data.event.id}/register`)).data.status, "confirmed");
+  // Shared idea links carry a preview; pending ideas do not.
+  const page = await (await fetch(`${BASE}/ideas/${id}`)).text();
+  assert.match(page, /og:title" content="💡 Idea \d+"/);
+  assert.match(page, /Main hall, campus/);
   const detail = await users.etudiant("GET", `/events/${ev.data.event.id}`);
   assert.equal(detail.data.is_supporter, true);
   assert.equal(detail.data.idea.votes, 4);
   // Refusing a pending idea removes it and tells its author.
-  const other = await users.etudiant("POST", "/ideas", { title: `Refused ${Date.now()}`, category: "sport" });
+  const other = await users.etudiant("POST", "/ideas", { title: `Refused ${Date.now()}`, category: "sport", location: "Gym" });
   assert.equal((await users.hugo("DELETE", `/ideas/${other.data.idea.id}`)).status, 403);
   assert.equal((await users.orga("DELETE", `/ideas/${other.data.idea.id}`)).status, 200);
   const etuNotes = (await users.etudiant("GET", "/me/notifications/pending")).data.notifications;

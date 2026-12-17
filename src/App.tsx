@@ -17,6 +17,7 @@ import Scan from "./pages/Scan";
 import TicketView from "./pages/TicketView";
 import Calendar from "./pages/Calendar";
 import Ideas from "./pages/Ideas";
+import IdeaDetail from "./pages/IdeaDetail";
 
 export default function App() {
   return (
@@ -28,6 +29,7 @@ export default function App() {
         <Route path="/t/:code" element={<TicketView />} />
         <Route path="/calendar" element={<Calendar />} />
         <Route path="/ideas" element={<Ideas />} />
+        <Route path="/ideas/:id" element={<IdeaDetail />} />
         <Route path="/login" element={<Login />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
